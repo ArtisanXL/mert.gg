@@ -144,3 +144,10 @@ vite.config.ts.timestamp-*
 
 # Superpowers scratch workspace
 .superpowers/
+
+# Astro
+.astro/
+
+# Wrangler
+.wrangler/
+.dev.vars
