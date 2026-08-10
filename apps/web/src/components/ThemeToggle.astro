@@ -1,0 +1,28 @@
+---
+---
+<button class="icon-btn" id="theme-toggle" type="button" aria-pressed="true" title="Tema">☾</button>
+
+<script is:inline>
+  const btn = document.getElementById('theme-toggle');
+
+  function currentTheme() {
+    return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+  }
+
+  function reflect() {
+    const isDark = currentTheme() === 'dark';
+    btn?.setAttribute('aria-pressed', String(isDark));
+    if (btn) btn.textContent = isDark ? '☾' : '☀';
+  }
+
+  btn?.addEventListener('click', () => {
+    const next = currentTheme() === 'dark' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = next;
+    try {
+      localStorage.setItem('theme', next);
+    } catch (e) {}
+    reflect();
+  });
+
+  reflect();
+</script>
