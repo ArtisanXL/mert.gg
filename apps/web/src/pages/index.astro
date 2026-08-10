@@ -1,6 +1,7 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
 import Hero from '../components/Hero.astro';
+import FeaturedCard from '../components/FeaturedCard.astro';
 ---
 <BaseLayout
   title="mert.gg — Laravel & Cloudflare edge notları"
@@ -9,5 +10,35 @@ import Hero from '../components/Hero.astro';
 >
   <main>
     <Hero />
+
+    <section class="section">
+      <div class="wrap">
+        <div class="section-head">
+          <div>
+            <span class="label">seçkiler</span>
+            <h2>Öne çıkanlar</h2>
+          </div>
+          <a href="#" class="link-more">Hepsini gör →</a>
+        </div>
+        <div class="featured">
+          <FeaturedCard
+            index="01 / 02"
+            title="Workers KV ne zaman Redis'i yener (ve ne zaman yenmez)"
+            excerpt="Feature-flag store'umu Redis'ten Workers KV'ye taşımayı denedim. Yarısı temiz geçti. Diğer yarısını ertesi sabah geri aldım."
+            tags={["Cloudflare", "Edge", "Laravel"]}
+            meta="17 May · 6 dk"
+            href="/blog/kv-redis-yerine/"
+          />
+          <FeaturedCard
+            index="02 / 02"
+            title="Cold start ile barıştım"
+            excerpt="İlk Worker'ımı deploy ettiğim gün p99'a panikledim. Bir hafta sonra ne ölçtüğümü anladım — ve neyi yanlış ölçtüğümü."
+            tags={["Edge", "Performans"]}
+            meta="07 May · 5 dk"
+            href="#"
+          />
+        </div>
+      </div>
+    </section>
   </main>
 </BaseLayout>
