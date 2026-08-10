@@ -1,0 +1,91 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import ArticleHead from '../../components/ArticleHead.astro';
+import TableOfContents from '../../components/TableOfContents.astro';
+import VerdictBox from '../../components/VerdictBox.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import PrevNext from '../../components/PrevNext.astro';
+import ShareAside from '../../components/ShareAside.astro';
+
+const tocItems = [
+  { id: "s1", label: "Neden taşımak istedim" },
+  { id: "s2", label: "Temiz geçen yarısı" },
+  { id: "s3", label: "Duvara çarptığım yer" },
+  { id: "s4", label: "Rate limiting" },
+  { id: "s5", label: "Session ve eventual consistency" },
+  { id: "s6", label: "Sonuç" },
+];
+
+const verdictRows = [
+  { ok: true, strong: "Uzun TTL'li cache okuma", text: "KV'de kaldı. Ucuz, hızlı, sorunsuz." },
+  { ok: true, strong: "Feature flag, statik copy, geo-routing", text: "KV'de kaldı. Asıl kazanç burada." },
+  { ok: false, strong: "Atomic sayaç / rate limit", text: "geri aldım. Durable Objects'e taşındı." },
+  { ok: false, strong: "Session storage", text: "geri aldım. Eventual consistency pratikte acı verici." },
+];
+
+const codeSample = `<span class="c">// yazma — TTL saniye cinsinden</span>
+<span class="k">await</span> env.FLAGS.<span class="k">put</span>(<span class="s">"v3"</span>, <span class="k">JSON</span>.stringify(flags), { expirationTtl: <span class="n">86400</span> });
+
+<span class="c">// okuma — type: "json" parse edilmiş değeri döner</span>
+<span class="k">const</span> flags = <span class="k">await</span> env.FLAGS.<span class="k">get</span>(<span class="s">"v3"</span>, <span class="s">"json"</span>);`;
+---
+<BaseLayout
+  title="Workers KV ne zaman Redis'i yener (ve ne zaman yenmez) — mert.gg"
+  description="Feature-flag store'umu Redis'ten Workers KV'ye taşımayı denedim. Yarısı temiz geçti. Diğer yarısını ertesi sabah geri aldım."
+  activeNav="posts"
+>
+  <main>
+    <ArticleHead
+      title="Workers KV ne zaman Redis'i yener (ve ne zaman yenmez)"
+      lead="Feature-flag store'umu Redis'ten Workers KV'ye taşımayı denedim. Yarısı temiz geçti. Diğer yarısını ertesi sabah geri aldım."
+      tags={["Cloudflare", "Edge Computing", "Laravel", "Veritabanı"]}
+      date="17 Mayıs 2026"
+      readingTime="6 dk okuma"
+      topic="Laravel × edge"
+    />
+
+    <div class="article-body">
+      <TableOfContents items={tocItems} />
+
+      <article class="prose">
+        <h2 id="s1"><span class="hash">#</span>Neden taşımak istedim</h2>
+        <p>Pazartesi öğleden sonra feature-flag store'unu Redis'ten Workers KV'ye taşımaya karar verdim. Aynı şekil: çok okunan, az yazılan, key-value. Elimde zaten Workers'ta çalışan bir uygulama vardı ve her flag okuması için origin'e dönmek anlamsız geliyordu.</p>
+        <p>Yarısı temiz geçti. Diğer yarısını ertesi sabah geri aldım.</p>
+
+        <h2 id="s2"><span class="hash">#</span>Temiz geçen yarısı</h2>
+        <p>Temiz geçen yarısı bariz olanıydı. Feature flag'ler, A/B test copy'si, geo-routing override'ları — bir kez yazıp binlerce kez okuduğun şeyler. Laravel'de <code>Cache::remember('flags:v3', 60, fn() =&gt; DB::table('flags')-&gt;get())</code> yapıyor, Redis'ten çekiyordum.</p>
+        <p>KV'de <code>env.FLAGS.get('v3', 'json')</code> — globally dağıtılmış, connection pool yok, sıcak tutulacak Redis box yok. <a href="#">Herhangi bir Cloudflare colo'dan p99 okuma gecikmesi 10ms'nin altında</a>. Bu kullanım için KV daha ucuz, daha hızlı.</p>
+
+        <CodeBlock lang="javascript" code={codeSample} />
+
+        <p>API yüzeyi kasıtlı olarak küçük. Bir değer koy, geri al, opsiyonel olarak süresini belirle. Happy path bu kadar.</p>
+
+        <h2 id="s3"><span class="hash">#</span>Duvara çarptığım yer</h2>
+        <p>Duvarla çarptığım yer, Redis'te kolay olan ama KV'nin yapısal olarak destekleyemediği pattern'lar oldu. İkisi de key-value diye aynı işi yapmaları gerekmiyor — bunu ödeyerek öğrendim.</p>
+
+        <h2 id="s4"><span class="hash">#</span>Rate limiting</h2>
+        <p>Per-IP rate limit için Redis'te <code>INCR key + EXPIRE key 60</code> yapıyordum. KV'de atomic increment yok. Get-then-put bir read-modify-write race'i — farklı colo'lardan aynı anda gelen iki request aynı sayıyı okur, ikisi de <code>count + 1</code> yazar. Undercount.</p>
+        <p>Doğru araç: tek-yazıcı sayaç için <a href="#">Durable Objects</a> ya da Cloudflare'in <a href="#">Rate Limiting binding</a>'i.</p>
+
+        <h2 id="s5"><span class="hash">#</span>Session ve eventual consistency</h2>
+        <p>KV <strong>eventually consistent</strong>. Cloudflare'in kendi dokümanları açıkça yazıyor: tüm edge'lere yayılması 60 saniyeye kadar sürebilir. Cache verisi için sorun yok. Login sonrası oturum verisi için sorun.</p>
+        <p>Salı günü başıma şu oldu: Worker içinde bir flag güncelledim, hemen ardından aynı request'te geri okudum, sorun yok. Ama 40ms sonra gelen bir sonraki request farklı bir colo'da işlendi ve eski değeri gördü. <em>"Globally distributed"</em> demek <em>"immediately consistent"</em> demek değilmiş.</p>
+
+        <VerdictBox rows={verdictRows} />
+
+        <h2 id="s6"><span class="hash">#</span>Sonuç</h2>
+        <p>KV, edge'e yayılmış read-heavy bir key-value store; Redis'in yerine geçmek değil. Birinci şey olarak kullanırsan mükemmel. İkincisini arar gibi bakarsan friction hemen başlıyor.</p>
+        <p>Taşımanın yarısını tuttum. Feature flag'ler artık daha hızlı, gerisine dokunmadım, pişmanlığım yok.</p>
+
+        <PrevNext
+          prevLabel="N+1 her zaman düşmanın değil"
+          prevHref="#"
+          nextLabel="PHP 8.5 ve pipe operatörü"
+          nextHref="#"
+        />
+      </article>
+
+      <ShareAside />
+    </div>
+  </main>
+</BaseLayout>

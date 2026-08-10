@@ -1,0 +1,17 @@
+---
+interface Props {
+  prevLabel: string;
+  prevHref: string;
+  nextLabel: string;
+  nextHref: string;
+}
+
+const { prevLabel, prevHref, nextLabel, nextHref } = Astro.props;
+---
+<div class="article-end">
+  <span class="label">bir sonraki / bir önceki</span>
+  <div class="prevnext">
+    <a href={prevHref} class="pn"><span class="label">← Önceki</span><strong>{prevLabel}</strong></a>
+    <a href={nextHref} class="pn next"><span class="label">Sonraki →</span><strong>{nextLabel}</strong></a>
+  </div>
+</div>

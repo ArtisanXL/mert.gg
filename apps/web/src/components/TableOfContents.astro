@@ -1,0 +1,45 @@
+---
+interface TocItem {
+  id: string;
+  label: string;
+}
+
+interface Props {
+  items: TocItem[];
+}
+
+const { items } = Astro.props;
+---
+<nav class="toc" id="toc">
+  <h4>İçindekiler</h4>
+  <ul>
+    {items.map((item, i) => (
+      <li><a href={`#${item.id}`} class:list={{ active: i === 0 }}>{item.label}</a></li>
+    ))}
+  </ul>
+</nav>
+
+<script>
+  const links = [...document.querySelectorAll('#toc a')];
+  const heads = links
+    .map((a) => document.querySelector(a.getAttribute('href') ?? ''))
+    .filter((el): el is Element => el !== null);
+
+  if ('IntersectionObserver' in window && heads.length) {
+    // rootMargin üst değeri gerçek header yüksekliğine (60px) göre -100px;
+    // mockup'ın -130px'i artık kaldırılan demobar'ın ~47px'ini de telafi ediyordu
+    const io = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            links.forEach((a) =>
+              a.classList.toggle('active', a.getAttribute('href') === '#' + entry.target.id)
+            );
+          }
+        });
+      },
+      { rootMargin: '-100px 0px -70% 0px' }
+    );
+    heads.forEach((h) => io.observe(h));
+  }
+</script>
