@@ -3,6 +3,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 import Hero from '../components/Hero.astro';
 import FeaturedCard from '../components/FeaturedCard.astro';
 import PostFeedItem from '../components/PostFeedItem.astro';
+import NowSection from '../components/NowSection.astro';
 
 const feedItems = [
   { num: "001", title: "Workers KV ne zaman Redis'i yener (ve ne zaman yenmez)", tags: ["Cloudflare", "Edge"], date: "17 May 2026", href: "/blog/kv-redis-yerine/" },
@@ -66,5 +67,6 @@ const feedItems = [
         </div>
       </div>
     </section>
+    <NowSection />
   </main>
 </BaseLayout>
