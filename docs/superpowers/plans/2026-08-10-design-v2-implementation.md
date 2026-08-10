@@ -17,7 +17,7 @@
 - Dil (EN) düğmesi görsel olarak durur, işlevsizdir — tıklanabilir bir hedefi yok.
 - Mockup'ın demo-only kısımları (renk/görünüm switcher çubuğu, `.view`/`.view.is-active` görünüm geçişi, `ACCENTS` JS objesi) **taşınmıyor**.
 - Henüz inşa edilmeyen sayfalara giden nav linkleri (Yazılar listesi, Konular, Hakkımda, Özgeçmiş, diğer yazılar) `href="#"` kalır.
-- Demobar kaldırıldığı için sticky header artık `top:0` (mockup'ta `top:47px` idi, demobar'ın 47px yüksekliğini telafi ediyordu). Bu, TOC/aside sticky offset'lerini ve `IntersectionObserver`/`scroll-margin-top` sabitlerini de etkiler — bkz. Task 1 ve Task 7'deki notlar; mockup'ın 130px/140px değerleri yerine 90px/110px/-100px kullanılır (gerekçe: gerçek header yüksekliği 60px + ~24-30px nefes payı, demobarın ~47px'i artık yok).
+- Demobar kaldırıldığı için sticky header artık `top:0` (mockup'ta `top:47px` idi, demobar'ın 47px yüksekliğini telafi ediyordu). Bu, TOC/aside sticky offset'lerini ve `IntersectionObserver`/`scroll-margin-top` sabitlerini de etkiler: mockup'ın 130px/140px değerleri yerine 90px/110px/-100px kullanılır (gerekçe: gerçek header yüksekliği 60px + ~24-30px nefes payı, demobarın ~47px'i artık yok). Bu üç değer mockup'taki gibi birbirine eşit değil, bağımsız yuvarlanmış — işlevsel olarak sorun değil: `scroll-margin-top:110px`, `IntersectionObserver`'ın üst sınırı olan `100px`'ten büyük olduğu için bir başlığa tıklanınca hedef her zaman gözlem bandı içinde kalır ve TOC'ta aktif olarak işaretlenir. Bu rasyonel, Task 1'deki CSS yorumlarında ve Task 7'deki `IntersectionObserver` yorumunda tekrarlanır.
 
 ---
 
@@ -331,6 +331,7 @@ img{max-width:100%;display:block}
   padding:var(--s8) var(--s5) var(--s10);
   max-width:1240px;margin-inline:auto;
 }
+/* top/scroll-margin-top/rootMargin offsetleri gerçek header yüksekliğine (60px, demobar yok) göre hesaplandı — bkz. plan Global Constraints */
 .toc{position:sticky;top:90px;align-self:start;font-size:.85rem}
 .toc h4,.aside h4{font-family:var(--font-mono);font-size:var(--t-label);font-weight:500;
   letter-spacing:.11em;text-transform:uppercase;color:var(--muted);margin-bottom:var(--s4)}
@@ -347,6 +348,7 @@ img{max-width:100%;display:block}
 .aside a:hover{color:var(--accent)}
 
 .prose{font-size:var(--t-body);line-height:var(--lh-body);color:var(--body)}
+/* scroll-margin-top: gerçek header yüksekliğine göre 110px (bkz. .toc top ve IntersectionObserver notu) */
 .prose h2{font-size:var(--t-h2);font-weight:600;line-height:var(--lh-snug);
   margin:var(--s8) 0 var(--s4);scroll-margin-top:110px;position:relative}
 .prose h2 .hash{position:absolute;left:-1.4em;color:var(--accent);opacity:0;
@@ -435,7 +437,9 @@ code{font-family:var(--font-mono);font-size:.86em;background:var(--elev-2);
 }
 ```
 
-- [ ] **Step 2: `apps/web/public/favicon.svg` içeriğini teal marka işaretiyle değiştir**
+- [ ] **Step 2: Favicon'u teal marka işaretiyle güncelle**
+
+`apps/web/public/favicon.svg` içeriğini şununla değiştir:
 
 ```svg
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
@@ -444,6 +448,12 @@ code{font-family:var(--font-mono);font-size:.86em;background:var(--elev-2);
         fill="none" stroke="#04211d" stroke-width="6"
         stroke-linecap="round" stroke-linejoin="round"/>
 </svg>
+```
+
+Ayrıca `apps/web/public/favicon.ico` dosyasını sil — bu dosya hâlâ Astro scaffold'ının jenerik logosunu taşıyor ve yeni teal SVG ile çelişir; bu plan kapsamında yeni bir `.ico` üretecek araç yok (PNG/ICO seti bilinçli olarak kapsam dışı), tarayıcılar SVG favicon'u kullanacak:
+
+```bash
+rm apps/web/public/favicon.ico
 ```
 
 - [ ] **Step 3: `apps/web/src/layouts/BaseLayout.astro` dosyasını oluştur**
@@ -478,7 +488,6 @@ const { title, description, activeNav } = Astro.props;
     <meta name="theme-color" content="#2dd4bf" />
     <meta name="description" content={description} />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link rel="icon" href="/favicon.ico" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -523,9 +532,11 @@ Playwright browser aracıyla `http://localhost:4321/` adresine git, sayfa görü
 - [ ] **Step 7: Commit**
 
 ```bash
-git add apps/web/src/styles/global.css apps/web/public/favicon.svg apps/web/src/layouts/BaseLayout.astro apps/web/src/pages/index.astro
+git add apps/web/src/styles/global.css apps/web/public/favicon.svg apps/web/public/favicon.ico apps/web/src/layouts/BaseLayout.astro apps/web/src/pages/index.astro
 git commit -m "Add global stylesheet, teal favicon, and BaseLayout shell"
 ```
+
+(`favicon.ico` silindiği için `git add` bu yolu bir silme olarak stage eder.)
 
 ---
 
@@ -549,7 +560,7 @@ git commit -m "Add global stylesheet, teal favicon, and BaseLayout shell"
 ---
 <button class="icon-btn" id="theme-toggle" type="button" aria-pressed="true" title="Tema">☾</button>
 
-<script>
+<script is:inline>
   const btn = document.getElementById('theme-toggle');
 
   function currentTheme() {
@@ -574,6 +585,8 @@ git commit -m "Add global stylesheet, teal favicon, and BaseLayout shell"
   reflect();
 </script>
 ```
+
+`is:inline` kullanılıyor çünkü bu script senkron çalışmalı: sayfa `<head>`'deki tema-flaş-önleme script'iyle (Task 1) zaten doğru `data-theme`'i set etmiş oluyor, ama normal (deferred/module) bir Astro script'i ilk boyamadan sonra çalışır — bu da açık temada bile düğmenin bir an için ay ikonunu göstermesine (`aria-pressed="true"`) yol açar. `is:inline` bu gecikmeyi ortadan kaldırır.
 
 - [ ] **Step 2: `apps/web/src/components/Header.astro` dosyasını oluştur**
 
@@ -815,7 +828,7 @@ import Hero from '../components/Hero.astro';
 
 - [ ] **Step 4: Tarayıcıda doğrula**
 
-`http://localhost:4321/` adresini yeniden yükle. Şunları doğrula:
+Dev sunucusu çalışmıyorsa `cd apps/web && pnpm exec astro dev --background` ile başlat (durumu `pnpm exec astro dev status` ile kontrol edebilirsin). `http://localhost:4321/` adresini yeniden yükle. Şunları doğrula:
 - Sol tarafta "Laravel geliştiricisiyim. **Edge'e bulaştım.** Notlarım burada." başlığı görünüyor; "Edge'e bulaştım." kısmı teal renkte (`#2dd4bf`).
 - Altında lead paragrafı ve iki buton ("Tüm yazılar →" dolu teal, "Hakkımda" outline).
 - Sağda kimlik kartı: kesikli çerçeveli "PORTRE BURAYA" kutusu, "mert.gg" adı, stack satırları (Backend/Edge/Ayrıca/Yazı), alt kısımda 5 sosyal link.
@@ -914,7 +927,7 @@ import FeaturedCard from '../components/FeaturedCard.astro';
 
 - [ ] **Step 3: Tarayıcıda doğrula**
 
-`http://localhost:4321/` sayfasını yeniden yükle. Şunları doğrula:
+Dev sunucusu çalışmıyorsa `cd apps/web && pnpm exec astro dev --background` ile başlat. `http://localhost:4321/` sayfasını yeniden yükle. Şunları doğrula:
 - "seçkiler" etiketi ve "Öne çıkanlar" başlığı, sağda "Hepsini gör →" linki.
 - İki kart yan yana (`≤860px`'te alt alta), her ikisi de aynı yükseklikte, etiket satırı ve tarih alt kısımda hizalı.
 - İlk kartın `href`'i `/blog/kv-redis-yerine/`; karta tıklayınca (henüz sayfa yok, 404 beklenir — bu normal, Task 7'de eklenecek) veya `browser_evaluate` ile `document.querySelectorAll('.card')[0].getAttribute('href')` değerini kontrol et.
@@ -983,7 +996,7 @@ const feedItems = [
 ];
 ```
 
-Öne çıkanlar bölümünden hemen sonra, `</main>` kapanışından önce ekle:
+Öne çıkanlar bölümünün kapanışı olan `</div>\n    </section>` satırından hemen sonra, `</main>` kapanışından önce ekle:
 
 ```astro
     <section class="section">
@@ -1003,7 +1016,7 @@ const feedItems = [
 
 - [ ] **Step 3: Tarayıcıda doğrula**
 
-`http://localhost:4321/` sayfasını yeniden yükle. Şunları doğrula:
+Dev sunucusu çalışmıyorsa `cd apps/web && pnpm exec astro dev --background` ile başlat. `http://localhost:4321/` sayfasını yeniden yükle. Şunları doğrula:
 - "akış" etiketi, "Son yazılar" başlığı, sağda "Arşiv →" linki.
 - 8 satır, `001`den `008`e sıralı, her satırda başlık + etiketler + tarih + ok ikonu.
 - `≤860px`'te etiketler ve ok ikonu gizleniyor (`browser_resize` ile doğrula).
@@ -1066,7 +1079,7 @@ Frontmatter'a import ekle:
 import NowSection from '../components/NowSection.astro';
 ```
 
-Feed bölümünden hemen sonra, `</main>` kapanışından önce ekle:
+Son yazılar bölümünün kapanışı olan `</div>\n    </section>` satırından hemen sonra, `</main>` kapanışından önce ekle:
 
 ```astro
     <NowSection />
@@ -1074,7 +1087,7 @@ Feed bölümünden hemen sonra, `</main>` kapanışından önce ekle:
 
 - [ ] **Step 3: Tarayıcıda tam sayfa doğrulaması**
 
-`http://localhost:4321/` sayfasını yeniden yükle, tam sayfa ekran görüntüsü al. Şunları doğrula:
+Dev sunucusu çalışmıyorsa `cd apps/web && pnpm exec astro dev --background` ile başlat. `http://localhost:4321/` sayfasını yeniden yükle, tam sayfa ekran görüntüsü al. Şunları doğrula:
 - Sayfa sırasıyla şu bölümleri içeriyor: Hero → Öne çıkanlar (2 kart) → Son yazılar (8 satır) → Şu sıralar (not + açık kaynak kartı) → Footer.
 - "/şu sıralar" notu solda, açık kaynak `IdCard`'ı sağda (jules-sdk, cashier-iyzico, headless-blog, mert-gg satırları).
 - `≤860px`'te `.now` tek sütuna düşüyor.
@@ -1164,10 +1177,12 @@ const { items } = Astro.props;
 <script>
   const links = [...document.querySelectorAll('#toc a')];
   const heads = links
-    .map((a) => document.querySelector(a.getAttribute('href')))
-    .filter(Boolean);
+    .map((a) => document.querySelector(a.getAttribute('href') ?? ''))
+    .filter((el): el is Element => el !== null);
 
   if ('IntersectionObserver' in window && heads.length) {
+    // rootMargin üst değeri gerçek header yüksekliğine (60px) göre -100px;
+    // mockup'ın -130px'i artık kaldırılan demobar'ın ~47px'ini de telafi ediyordu
     const io = new IntersectionObserver(
       (entries) => {
         entries.forEach((entry) => {
@@ -1234,7 +1249,7 @@ const { lang, code } = Astro.props;
 <script>
   document.querySelectorAll('.codeblock').forEach((block) => {
     const btn = block.querySelector('.copy-btn');
-    const code = block.querySelector('code');
+    const code = block.querySelector<HTMLElement>('code');
     if (!btn || !code) return;
 
     btn.addEventListener('click', async () => {
@@ -1416,7 +1431,7 @@ const codeSample = `<span class="c">// yazma — TTL saniye cinsinden</span>
 
 - [ ] **Step 8: Tarayıcıda doğrula**
 
-Dev sunucusu çalışıyor olmalı (Task 1). `http://localhost:4321/blog/kv-redis-yerine/` adresine git ve şunları doğrula:
+Dev sunucusu çalışmıyorsa `cd apps/web && pnpm exec astro dev --background` ile başlat. `http://localhost:4321/blog/kv-redis-yerine/` adresine git ve şunları doğrula:
 - Üç sütunlu düzen: solda İçindekiler (6 madde, ilk madde teal/aktif), ortada makale metni, sağda "Paylaş / Bu konuda / İngilizcesi" kutuları.
 - Sayfayı aşağı kaydır — İçindekiler'de aktif başlık, görünen `h2`'ye göre değişiyor (`browser_evaluate` ile `window.scrollTo` çağırıp `#toc a.active` metnini kontrol et).
 - Kod bloğunda dil etiketi "javascript" ve "Kopyala" butonu görünüyor; butona tıklayınca metin "Kopyalandı" oluyor.
@@ -1451,11 +1466,11 @@ git commit -m "Add blog post page with TOC, verdict box, and code block"
 cd /home/user/workspace/mert.gg && pnpm --filter web build
 ```
 
-Beklenen: hatasız tamamlanır, `apps/web/dist/` altında `index.html` ve `blog/kv-redis-yerine/index.html` üretilir.
+Beklenen: hatasız tamamlanır. `@astrojs/cloudflare` statik çıktıyı `dist/client/` altına yazar, `dist/` köküne değil — bu yüzden `apps/web/dist/client/index.html` ve `apps/web/dist/client/blog/kv-redis-yerine/index.html` üretildiğini kontrol et (`apps/web/dist/index.html` diye bir dosya OLMAYACAK, bu beklenen davranış).
 
 - [ ] **Step 2: Ana sayfada breakpoint taraması**
 
-Playwright ile `http://localhost:4321/` adresini aç. Sırasıyla genişlikleri 1920, 1440, 1200, 1024, 860, 768, 600, 390, 320 olacak şekilde `browser_resize` çağır, her birinde ekran görüntüsü al. Şunları doğrula: hiçbir genişlikte yatay scroll bar / taşma yok (`document.documentElement.scrollWidth <= window.innerWidth` — `browser_evaluate` ile kontrol edilebilir), `≤860px`'te nav gizleniyor ve hero/featured/now tek sütuna düşüyor.
+Dev sunucusu çalışmıyorsa `cd apps/web && pnpm exec astro dev --background` ile başlat. Playwright ile `http://localhost:4321/` adresini aç. Sırasıyla genişlikleri 1920, 1440, 1200, 1024, 860, 768, 600, 390, 320 olacak şekilde `browser_resize` çağır, her birinde ekran görüntüsü al. Şunları doğrula: hiçbir genişlikte yatay scroll bar / taşma yok (`document.documentElement.scrollWidth <= window.innerWidth` — `browser_evaluate` ile kontrol edilebilir), `≤860px`'te nav gizleniyor ve hero/featured/now tek sütuna düşüyor.
 
 - [ ] **Step 3: Yazı sayfasında breakpoint taraması**
 
@@ -1463,11 +1478,17 @@ Aynı genişlik listesiyle `http://localhost:4321/blog/kv-redis-yerine/` sayfas�
 
 - [ ] **Step 4: Tema kalıcılığını sayfalar arası doğrula**
 
-Ana sayfada tema butonuna tıklayıp açık temaya geç. `/blog/kv-redis-yerine/` sayfasına git (link tıklayarak veya doğrudan navigate ile) — sayfa açık temada yükleniyor mu kontrol et (localStorage üzerinden kalıcılık, FOUC yok). Tekrar koyuya çevirip aynı kontrolü yap.
+Ana sayfada header'daki tema butonuna (`#theme-toggle`, ay/güneş ikonu — `⌘K`/`RSS`/`EN` butonlarının hemen sağında) tıklayıp açık temaya geç. `/blog/kv-redis-yerine/` sayfasına git (link tıklayarak veya doğrudan navigate ile) — sayfa açık temada yükleniyor mu kontrol et (localStorage üzerinden kalıcılık, FOUC yok). Tekrar koyuya çevirip aynı kontrolü yap.
 
 - [ ] **Step 5: `prefers-reduced-motion` doğrulaması**
 
-`browser_evaluate` ile `matchMedia('(prefers-reduced-motion: reduce)')` true dönecek şekilde emüle et (veya Playwright context'inde `reducedMotion: 'reduce'` ile yeniden aç) ve sayfanın kaydırmasının `scroll-behavior:auto` olduğunu, geçiş sürelerinin `.01ms` olduğunu (`getComputedStyle` ile `transition-duration` kontrolü) doğrula.
+Bu ortamdaki Playwright MCP araç setinde `prefers-reduced-motion` emülasyonu yok, bu yüzden bu kural tarayıcıda değil dosya üzerinde statik olarak doğrulanır. `apps/web/src/styles/global.css` içinde aşağıdaki bloğun eksiksiz mevcut olduğunu kontrol et:
+
+```bash
+grep -A3 "prefers-reduced-motion" apps/web/src/styles/global.css
+```
+
+Beklenen çıktı, `animation-duration:.01ms!important`, `transition-duration:.01ms!important` ve `html{scroll-behavior:auto}` satırlarını içermeli.
 
 - [ ] **Step 6: Bulunan sorunları düzelt**
 
@@ -1475,8 +1496,10 @@ Yukarıdaki adımlardan herhangi biri beklenmeyen bir sonuç verirse (taşma, k�
 
 - [ ] **Step 7: Commit (yalnızca düzeltme yapıldıysa)**
 
+`git add -A` KULLANMA — repo kökünde henüz commit edilmemiş `design/` klasörü (mockup.html, doc.md) var ve `-A` bunu da bu commit'e dahil eder. Sadece değiştirdiğin dosyaları ekle:
+
 ```bash
-git add -A
+git add apps/web/src apps/web/public
 git commit -m "Fix responsive/QA issues found in cross-page verification"
 ```
 
@@ -1489,3 +1512,21 @@ Düzeltme gerekmediyse bu adım atlanır — commit oluşturulmaz.
 - **Spec coverage:** Design spec'in tüm "Kapsamda" maddeleri (index.astro, blog/kv-redis-yerine.astro, tüm bileşenler, global.css, favicon/theme-color) Task 1–7'de karşılanıyor; "Test/Doğrulama" maddeleri Task 8'de karşılanıyor.
 - **Placeholder taraması:** Plan içinde "TBD"/"sonra eklenir" yok; Task 1 Step 4'teki geçici `<h1>mert.gg</h1>` gövdesi açıkça "Task 3'te değişecek" diye işaretli ve gerçekten bir sonraki task'ta değiştiriliyor (bkz. Task 3 Step 3) — plan yazımı placeholder'ı değil, kademeli sayfa inşası.
 - **Tip/isim tutarlılığı:** `Header` `Props.active`, `BaseLayout` `Props.activeNav`, `TableOfContents` `Props.items[].id/label`, `VerdictBox` `Props.rows[].ok/strong/text`, `CodeBlock` `Props.lang/code`, `FeaturedCard`/`PostFeedItem` prop adları tüm kullanım yerlerinde (Task 4/5/6/7) birebir eşleşiyor.
+
+## Bağımsız İnceleme (3× Opus subagent)
+
+Bu plan, uygulamaya geçilmeden önce üç ayrı Opus subagent tarafından bağımsız olarak incelendi: (1) Astro/TypeScript teknik doğruluk — gerçekten derleyerek doğrulandı, (2) mockup/design spec'e sadakat — satır satır karşılaştırma, (3) task decomposition ve subagent-executability. Bulunan gerçek hatalar plana işlendi:
+
+- Task 8 build çıktı yolu düzeltildi (`dist/client/`, `dist/` değil — `@astrojs/cloudflare` özelinde).
+- Task 8 `git add -A` → açık path listesi (repo kökündeki commit'lenmemiş `design/` klasörünü yanlışlıkla stage etmesin diye).
+- `TableOfContents.astro` ve `CodeBlock.astro`'daki TS strict hataları (`querySelector` dönüş tipi, `.innerText` için `HTMLElement` daraltması) düzeltildi.
+- `prefers-reduced-motion` doğrulama adımı, mevcut Playwright MCP araç setiyle emüle edilemediği için statik `grep` kontrolüne çevrildi.
+- Task 3–8'deki her "tarayıcıda doğrula" adımına dev sunucusunu başlatma komutu eklendi (her task izole bir subagent'ta çalışabileceği için).
+- Eski Astro scaffold'ının `favicon.ico`'su siliniyor ve `BaseLayout`'taki referansı kaldırıldı (teal SVG ile çelişmesin diye).
+- `ThemeToggle`'ın script'i `is:inline` yapıldı (ilk render'da yanlış ikon/aria-pressed flaşını önlemek için).
+- 90px/110px/-100px offset sabitlerinin gerekçesi hem Global Constraints'te hem ilgili CSS/script satırlarında yorum olarak tekrarlandı (önceki haliyle birbirini işaret edip bulunamıyorlardı).
+
+Bilinçli olarak düzeltilmeyen, düşük etkili bulgular:
+- Footer'daki e-posta linki `mailto:hi@mert.gg` (mockup'ta `href="#"`) — gerçek bir işlevsel link, "inşa edilmemiş sayfa" kategorisine girmiyor, bilinçli iyileştirme olarak kalıyor.
+- `IdCard` bileşeni `<aside>` yerine `<div>` render ediyor — Now section'daki ikinci kullanımda semantik olarak "aside" olmadığı için tek bir paylaşılan bileşen `<div>` ile daha doğru; hero'daki a11y kaybı kozmetik.
+- `astro check` bu projede kurulu değil (`typescript`/`@astrojs/check` yok) — yeni dependency eklememe kısıtı gereği Task 8 sadece `build` çalıştırıyor; TS strict hataları yine de derlemeyi kırar durumda değiller ama editörde görünür.
