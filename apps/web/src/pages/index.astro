@@ -1,8 +1,13 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
+import Hero from '../components/Hero.astro';
 ---
-<BaseLayout title="mert.gg" description="Laravel & Cloudflare edge notları.">
-  <main style="padding:64px 24px">
-    <h1>mert.gg</h1>
+<BaseLayout
+  title="mert.gg — Laravel & Cloudflare edge notları"
+  description="Laravel geliştiricisiyim, Cloudflare Workers'a bulaştım. Production'da ne işe yaradı, ne yaramadı."
+  activeNav="home"
+>
+  <main>
+    <Hero />
   </main>
 </BaseLayout>

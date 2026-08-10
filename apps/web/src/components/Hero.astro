@@ -1,0 +1,38 @@
+---
+import IdCard from './IdCard.astro';
+---
+<section class="hero">
+  <div class="wrap">
+    <div class="hero-grid">
+      <div>
+        <span class="label label--accent">/index — selam, ben mert</span>
+        <h1>Laravel geliştiricisiyim. <em>Edge'e bulaştım.</em> Notlarım burada.</h1>
+        <p class="hero-lead">Cloudflare Workers, D1 ve Queues ile production'da ne yaşadığımı yazıyorum. Pazarlama yok, benchmark var: ne işe yaradı, ne yaramadı, neyi ertesi sabah geri aldım.</p>
+        <div class="hero-actions">
+          <a href="#" class="btn btn--primary">Tüm yazılar →</a>
+          <a href="#" class="btn btn--ghost">Hakkımda</a>
+        </div>
+      </div>
+
+      <IdCard>
+        <div class="idcard-top">
+          <div class="portrait">PORTRE<br>BURAYA</div>
+          <div>
+            <div class="idcard-name">mert.gg</div>
+            <div class="idcard-role">Laravel &amp; Cloudflare edge<br>geliştiricisi · Adana</div>
+          </div>
+        </div>
+        <dl>
+          <div class="stackrow"><dt>Backend</dt><dd>Laravel 13 · PHP 8.4</dd></div>
+          <div class="stackrow"><dt>Edge</dt><dd>Workers · D1 · Queues</dd></div>
+          <div class="stackrow"><dt>Ayrıca</dt><dd>Rust · TypeScript</dd></div>
+          <div class="stackrow"><dt>Yazı</dt><dd>21 · TR + EN</dd></div>
+        </dl>
+        <div class="idlinks">
+          <a href="#">GitHub</a><a href="#">LinkedIn</a><a href="#">X</a>
+          <a href="#">Instagram</a><a href="#">E-posta</a>
+        </div>
+      </IdCard>
+    </div>
+  </div>
+</section>
