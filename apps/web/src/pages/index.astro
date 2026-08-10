@@ -2,6 +2,18 @@
 import BaseLayout from '../layouts/BaseLayout.astro';
 import Hero from '../components/Hero.astro';
 import FeaturedCard from '../components/FeaturedCard.astro';
+import PostFeedItem from '../components/PostFeedItem.astro';
+
+const feedItems = [
+  { num: "001", title: "Workers KV ne zaman Redis'i yener (ve ne zaman yenmez)", tags: ["Cloudflare", "Edge"], date: "17 May 2026", href: "/blog/kv-redis-yerine/" },
+  { num: "002", title: "PHP 8.5 ve pipe operatörü: artık sağdan sola okumuyorum", tags: ["PHP"], date: "17 May 2026", href: "#" },
+  { num: "003", title: "Serverless aslında sunucusuz değil", tags: ["Edge", "Mimari"], date: "16 May 2026", href: "#" },
+  { num: "004", title: "Cold start ile barıştım", tags: ["Edge", "Performans"], date: "07 May 2026", href: "#" },
+  { num: "005", title: "D1 ile bir hafta sonra", tags: ["Veritabanı", "Cloudflare"], date: "03 May 2026", href: "#" },
+  { num: "006", title: "N+1 her zaman düşmanın değil", tags: ["Laravel", "Performans"], date: "29 Nis 2026", href: "#" },
+  { num: "007", title: "JIT'i açtım, hiçbir şey olmadı", tags: ["PHP", "Performans"], date: "25 Nis 2026", href: "#" },
+  { num: "008", title: "Adapter koymadan Astro deploy ettim", tags: ["Edge", "Mimari"], date: "21 Nis 2026", href: "#" },
+];
 ---
 <BaseLayout
   title="mert.gg — Laravel & Cloudflare edge notları"
@@ -37,6 +49,20 @@ import FeaturedCard from '../components/FeaturedCard.astro';
             meta="07 May · 5 dk"
             href="#"
           />
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="wrap">
+        <div class="section-head">
+          <div><span class="label">akış</span><h2>Son yazılar</h2></div>
+          <a href="#" class="link-more">Arşiv →</a>
+        </div>
+        <div class="feed">
+          {feedItems.map((item) => (
+            <PostFeedItem num={item.num} title={item.title} tags={item.tags} date={item.date} href={item.href} />
+          ))}
         </div>
       </div>
     </section>
