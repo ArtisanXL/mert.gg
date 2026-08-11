@@ -10,5 +10,12 @@
 	},
 	"observability": {
 		"enabled": true
-	}
+	},
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "mert-gg-posts",
+			"database_id": "a1fba405-61dd-438a-a990-d78af7f5ff1d"
+		}
+	]
 }
