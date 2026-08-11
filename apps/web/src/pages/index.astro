@@ -1,20 +1,17 @@
 ---
+export const prerender = false;
+
 import BaseLayout from '../layouts/BaseLayout.astro';
 import Hero from '../components/Hero.astro';
 import FeaturedCard from '../components/FeaturedCard.astro';
 import PostFeedItem from '../components/PostFeedItem.astro';
 import NowSection from '../components/NowSection.astro';
+import { getFeaturedPosts, getFeedPosts } from '../lib/db';
+import { calculateReadingTime } from '../lib/markdown';
+import { formatDateShort } from '../lib/format';
 
-const feedItems = [
-  { num: "001", title: "Workers KV ne zaman Redis'i yener (ve ne zaman yenmez)", tags: ["Cloudflare", "Edge"], date: "17 May 2026", href: "/blog/kv-redis-yerine/" },
-  { num: "002", title: "PHP 8.5 ve pipe operatörü: artık sağdan sola okumuyorum", tags: ["PHP"], date: "17 May 2026", href: "#" },
-  { num: "003", title: "Serverless aslında sunucusuz değil", tags: ["Edge", "Mimari"], date: "16 May 2026", href: "#" },
-  { num: "004", title: "Cold start ile barıştım", tags: ["Edge", "Performans"], date: "07 May 2026", href: "#" },
-  { num: "005", title: "D1 ile bir hafta sonra", tags: ["Veritabanı", "Cloudflare"], date: "03 May 2026", href: "#" },
-  { num: "006", title: "N+1 her zaman düşmanın değil", tags: ["Laravel", "Performans"], date: "29 Nis 2026", href: "#" },
-  { num: "007", title: "JIT'i açtım, hiçbir şey olmadı", tags: ["PHP", "Performans"], date: "25 Nis 2026", href: "#" },
-  { num: "008", title: "Adapter koymadan Astro deploy ettim", tags: ["Edge", "Mimari"], date: "21 Nis 2026", href: "#" },
-];
+const featuredPosts = await getFeaturedPosts(2);
+const feedPosts = await getFeedPosts(8);
 ---
 <BaseLayout
   title="mert.gg — Laravel & Cloudflare edge notları"
@@ -34,22 +31,16 @@ const feedItems = [
           <a href="#" class="link-more">Hepsini gör →</a>
         </div>
         <div class="featured">
-          <FeaturedCard
-            index="01 / 02"
-            title="Workers KV ne zaman Redis'i yener (ve ne zaman yenmez)"
-            excerpt="Feature-flag store'umu Redis'ten Workers KV'ye taşımayı denedim. Yarısı temiz geçti. Diğer yarısını ertesi sabah geri aldım."
-            tags={["Cloudflare", "Edge", "Laravel"]}
-            meta="17 May · 6 dk"
-            href="/blog/kv-redis-yerine/"
-          />
-          <FeaturedCard
-            index="02 / 02"
-            title="Cold start ile barıştım"
-            excerpt="İlk Worker'ımı deploy ettiğim gün p99'a panikledim. Bir hafta sonra ne ölçtüğümü anladım — ve neyi yanlış ölçtüğümü."
-            tags={["Edge", "Performans"]}
-            meta="07 May · 5 dk"
-            href="#"
-          />
+          {featuredPosts.map((post, i) => (
+            <FeaturedCard
+              index={`${String(i + 1).padStart(2, '0')} / ${String(featuredPosts.length).padStart(2, '0')}`}
+              title={post.title}
+              excerpt={post.excerpt}
+              tags={post.tags}
+              meta={`${formatDateShort(post.publishedAt)} · ${calculateReadingTime(post.contentMd)} dk`}
+              href={`/blog/${post.slug}/`}
+            />
+          ))}
         </div>
       </div>
     </section>
@@ -61,8 +52,14 @@ const feedItems = [
           <a href="#" class="link-more">Arşiv →</a>
         </div>
         <div class="feed">
-          {feedItems.map((item) => (
-            <PostFeedItem num={item.num} title={item.title} tags={item.tags} date={item.date} href={item.href} />
+          {feedPosts.map((post, i) => (
+            <PostFeedItem
+              num={String(i + 1).padStart(3, '0')}
+              title={post.title}
+              tags={post.tags}
+              date={formatDateShort(post.publishedAt)}
+              href={`/blog/${post.slug}/`}
+            />
           ))}
         </div>
       </div>
