@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:workers';
 
 export interface Post {
+  id: number;
   slug: string;
   title: string;
   excerpt: string;
@@ -32,6 +33,7 @@ function groupPostRows(rows: PostTagRow[]): Post[] {
     let post = byId.get(row.id);
     if (!post) {
       post = {
+        id: row.id,
         slug: row.slug,
         title: row.title,
         excerpt: row.excerpt,
@@ -54,20 +56,24 @@ const POST_WITH_TAGS_SELECT = `
   LEFT JOIN tags t ON t.id = pt.tag_id
 `;
 
-// LIMIT'i SQL'de değil JS'de uyguluyoruz: join her post için birden çok tag satırı
-// üretiyor, SQL LIMIT koyarsak son postun tag'leri yarım kesilebilirdi.
 export async function getFeaturedPosts(limit: number): Promise<Post[]> {
   const { results } = await env.DB.prepare(
-    `${POST_WITH_TAGS_SELECT} WHERE p.status = 'published' AND p.is_featured = 1 ORDER BY p.published_at DESC, p.id ASC`
-  ).all<PostTagRow>();
-  return groupPostRows(results).slice(0, limit);
+    `${POST_WITH_TAGS_SELECT} WHERE p.id IN (
+       SELECT id FROM posts WHERE status = 'published' AND is_featured = 1
+       ORDER BY published_at DESC, id ASC LIMIT ?
+     ) ORDER BY p.published_at DESC, p.id ASC`
+  ).bind(limit).all<PostTagRow>();
+  return groupPostRows(results);
 }
 
 export async function getFeedPosts(limit: number): Promise<Post[]> {
   const { results } = await env.DB.prepare(
-    `${POST_WITH_TAGS_SELECT} WHERE p.status = 'published' ORDER BY p.published_at DESC, p.id ASC`
-  ).all<PostTagRow>();
-  return groupPostRows(results).slice(0, limit);
+    `${POST_WITH_TAGS_SELECT} WHERE p.id IN (
+       SELECT id FROM posts WHERE status = 'published'
+       ORDER BY published_at DESC, id ASC LIMIT ?
+     ) ORDER BY p.published_at DESC, p.id ASC`
+  ).bind(limit).all<PostTagRow>();
+  return groupPostRows(results);
 }
 
 export async function getPostBySlug(slug: string): Promise<Post | null> {
@@ -80,15 +86,16 @@ export async function getPostBySlug(slug: string): Promise<Post | null> {
 }
 
 export async function getAdjacentPosts(
-  publishedAt: string
+  publishedAt: string,
+  id: number
 ): Promise<{ prev: AdjacentPost | null; next: AdjacentPost | null }> {
   const [prev, next] = await Promise.all([
     env.DB.prepare(
-      `SELECT slug, title FROM posts WHERE status = 'published' AND published_at < ? ORDER BY published_at DESC LIMIT 1`
-    ).bind(publishedAt).first<AdjacentPost>(),
+      `SELECT slug, title FROM posts WHERE status = 'published' AND (published_at < ? OR (published_at = ? AND id < ?)) ORDER BY published_at DESC, id DESC LIMIT 1`
+    ).bind(publishedAt, publishedAt, id).first<AdjacentPost>(),
     env.DB.prepare(
-      `SELECT slug, title FROM posts WHERE status = 'published' AND published_at > ? ORDER BY published_at ASC LIMIT 1`
-    ).bind(publishedAt).first<AdjacentPost>(),
+      `SELECT slug, title FROM posts WHERE status = 'published' AND (published_at > ? OR (published_at = ? AND id > ?)) ORDER BY published_at ASC, id ASC LIMIT 1`
+    ).bind(publishedAt, publishedAt, id).first<AdjacentPost>(),
   ]);
   return { prev, next };
 }

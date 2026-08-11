@@ -9,6 +9,7 @@ describe('validateFrontmatter', () => {
     topic: 'Laravel × edge',
     tags: ['Cloudflare'],
     status: 'published',
+    published_at: '2026-05-17',
   };
 
   it('returns the data unchanged when all required fields are present', () => {
@@ -26,6 +27,15 @@ describe('validateFrontmatter', () => {
 
   it('throws when tags is empty', () => {
     expect(() => validateFrontmatter({ ...valid, tags: [] }, 'test.md')).toThrow('tags boş olamaz');
+  });
+
+  it('throws when status is published but published_at is missing', () => {
+    const { published_at, ...withoutDate } = { ...valid, published_at: '2026-05-17' };
+    expect(() => validateFrontmatter(withoutDate, 'test.md')).toThrow('published_at eksik veya geçersiz');
+  });
+
+  it('throws when published_at is not in YYYY-MM-DD format', () => {
+    expect(() => validateFrontmatter({ ...valid, published_at: 'May 17 2026' }, 'test.md')).toThrow('published_at eksik veya geçersiz');
   });
 });
 

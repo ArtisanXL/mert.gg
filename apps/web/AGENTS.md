@@ -8,6 +8,17 @@ astro dev --background
 
 Manage the background server with `astro dev stop`, `astro dev status`, and `astro dev logs`.
 
+## Content / Local D1
+
+Before `astro dev` works, local D1 needs the schema and seed data:
+
+```
+wrangler d1 migrations apply mert-gg-posts --local
+pnpm seed:posts
+```
+
+Run `pnpm seed:posts` again after editing any file in `content/posts/*.md` to sync changes into local D1.
+
 ## Documentation
 
 Full documentation: https://docs.astro.build

@@ -23,7 +23,7 @@ if (!post) {
 
 const { blocks, headings } = renderMarkdown(post.contentMd);
 const readingMinutes = calculateReadingTime(post.contentMd);
-const { prev, next } = await getAdjacentPosts(post.publishedAt);
+const { prev, next } = await getAdjacentPosts(post.publishedAt, post.id);
 ---
 <BaseLayout
   title={`${post.title} — mert.gg`}

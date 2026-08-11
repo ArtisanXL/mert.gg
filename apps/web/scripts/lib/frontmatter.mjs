@@ -13,6 +13,11 @@ export function validateFrontmatter(data, filename) {
   if (!Array.isArray(data.tags) || data.tags.length === 0) {
     throw new Error(`${filename}: tags boş olamaz`);
   }
+  if (data.status === 'published') {
+    if (typeof data.published_at !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(data.published_at)) {
+      throw new Error(`${filename}: published_at eksik veya geçersiz (YYYY-MM-DD formatında olmalı)`);
+    }
+  }
   return data;
 }
 
