@@ -1,0 +1,63 @@
+---
+export const prerender = false;
+
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import ArticleHead from '../../components/ArticleHead.astro';
+import TableOfContents from '../../components/TableOfContents.astro';
+import CodeBlock from '../../components/CodeBlock.astro';
+import PrevNext from '../../components/PrevNext.astro';
+import ShareAside from '../../components/ShareAside.astro';
+import { getPostBySlug, getAdjacentPosts } from '../../lib/db';
+import { renderMarkdown, calculateReadingTime } from '../../lib/markdown';
+import { formatDateLong, formatReadingTime } from '../../lib/format';
+
+const { slug } = Astro.params;
+if (!slug) {
+  return new Response(null, { status: 404 });
+}
+
+const post = await getPostBySlug(slug);
+if (!post) {
+  return new Response(null, { status: 404 });
+}
+
+const { blocks, headings } = renderMarkdown(post.contentMd);
+const readingMinutes = calculateReadingTime(post.contentMd);
+const { prev, next } = await getAdjacentPosts(post.publishedAt);
+---
+<BaseLayout
+  title={`${post.title} — mert.gg`}
+  description={post.excerpt}
+  activeNav="posts"
+>
+  <main>
+    <ArticleHead
+      slug={post.slug}
+      title={post.title}
+      lead={post.excerpt}
+      tags={post.tags}
+      date={formatDateLong(post.publishedAt)}
+      readingTime={formatReadingTime(readingMinutes)}
+      topic={post.topic}
+    />
+
+    <div class="article-body">
+      <TableOfContents items={headings} />
+
+      <article class="prose">
+        {blocks.map((block) =>
+          block.type === 'code'
+            ? <CodeBlock lang={block.lang} code={block.code} />
+            : <Fragment set:html={block.html} />
+        )}
+
+        <PrevNext
+          prev={prev ? { label: prev.title, href: `/blog/${prev.slug}/` } : null}
+          next={next ? { label: next.title, href: `/blog/${next.slug}/` } : null}
+        />
+      </article>
+
+      <ShareAside />
+    </div>
+  </main>
+</BaseLayout>
