@@ -151,3 +151,6 @@ vite.config.ts.timestamp-*
 # Wrangler
 .wrangler/
 .dev.vars
+
+# Generated seed SQL
+apps/web/.seed-posts.sql

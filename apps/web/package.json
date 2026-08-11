@@ -12,7 +12,9 @@
     "preview": "astro preview",
     "astro": "astro",
     "generate-types": "wrangler types",
-    "test": "vitest run"
+    "test": "vitest run",
+    "seed:posts": "node scripts/seed-posts.mjs && wrangler d1 execute mert-gg-posts --local --file=.seed-posts.sql",
+    "seed:posts:remote": "node scripts/seed-posts.mjs && wrangler d1 execute mert-gg-posts --remote --file=.seed-posts.sql -y"
   },
   "dependencies": {
     "@astrojs/cloudflare": "^14.2.0",
