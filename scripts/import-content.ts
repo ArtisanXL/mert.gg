@@ -8,7 +8,6 @@
  *   --dry-run   check the files, write nothing
  */
 import { execFile } from "node:child_process";
-import { access } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs, promisify } from "node:util";
 import config from "../cloudflare.config.ts";
@@ -31,12 +30,6 @@ if (problems.length > 0) {
   process.exit(1);
 }
 
-for (const post of content.posts) {
-  if (post.status === "draft" || post.image) continue;
-  const image = `public/${post.locale}/blog/${post.slug}/og.png`;
-  await access(join(root, image)).catch(() => console.warn(`No ${image} yet, run \`pnpm og\`.`));
-}
-
 const statements = [...toStatements(content), ...(options.prune ? pruneStatements(content) : [])];
 const summary = `${content.posts.length} posts, ${content.pages.length} pages, ${content.topics.length} topics, ${content.tags.length} tags`;
 if (options["dry-run"]) {
@@ -57,3 +50,4 @@ for (const group of chunk(statements)) {
   if (failed.length > 0) throw new Error(`D1 refused ${failed.length} statements:\n${stdout}`);
 }
 console.log(`${summary} written to the ${options.remote ? "live" : "local"} database.`);
+console.log(`After adding a post, draw its share image: pnpm og${options.remote ? " --remote" : ""}`);

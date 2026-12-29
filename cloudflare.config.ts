@@ -17,6 +17,7 @@ export default defineConfig({
 				name: "mert-gg-posts",
 				id: "a1fba405-61dd-438a-a990-d78af7f5ff1d",
 			}),
+			SHARE_IMAGES: bindings.r2({ name: "mert-gg-images" }),
 			ASSETS: bindings.assets(),
 		},
 	},

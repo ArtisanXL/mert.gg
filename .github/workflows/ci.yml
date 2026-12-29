@@ -37,5 +37,9 @@ jobs:
           pnpm content:import
           pnpm content:export
           diff -r sample-content content
+      - name: Draw the share images into local storage, once
+        run: |
+          pnpm og
+          pnpm og | tee /dev/stderr | grep -q '^0 share images'
       - name: Build
         run: pnpm build
