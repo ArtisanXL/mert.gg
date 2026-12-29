@@ -148,9 +148,7 @@ vite.config.ts.timestamp-*
 # Astro
 .astro/
 
-# Wrangler
+# Cloudflare (cf build output, generated types, local D1)
+.cloudflare/
 .wrangler/
 .dev.vars
-
-# Generated seed SQL
-apps/web/.seed-posts.sql

@@ -1,0 +1,63 @@
+---
+import BaseLayout from "~/layouts/BaseLayout.astro";
+import { SITE, BRAND } from "~/consts";
+import { isLocale, useTranslations, localePath } from "~/i18n";
+import { buildAboutPageEntity, buildBreadcrumbEntity } from "~/lib/schema";
+
+const { lang: locale } = Astro.params;
+if (!isLocale(locale)) return new Response(null, { status: 404 });
+const t = useTranslations(locale);
+const copy = await Astro.locals.store.page(locale, "about", { lang: locale, email: SITE.author.email });
+
+const siteOrigin = Astro.site ?? new URL(SITE.url);
+const canonicalUrl = new URL(Astro.url.pathname, siteOrigin).toString();
+const jsonLd = [
+  buildBreadcrumbEntity(
+    [
+      { name: t.nav.home, url: new URL(localePath(locale, "/"), siteOrigin).toString() },
+      { name: copy.title, url: canonicalUrl },
+    ],
+    canonicalUrl,
+  ),
+  buildAboutPageEntity(canonicalUrl, locale, {
+    name: copy.title,
+    description: copy.descriptionMeta,
+  }),
+];
+---
+
+<BaseLayout
+  locale={locale}
+  title={`${copy.title} · ${BRAND}`}
+  description={copy.descriptionMeta}
+  altPath="/about"
+  jsonLd={jsonLd}
+>
+  <div class="shell">
+    <section class="about-hero">
+      <div>
+        <span class="eyebrow">{copy.eyebrow}</span>
+        <h1>{copy.heading}</h1>
+        <p set:html={copy.introHtml} />
+      </div>
+      <div class="about-portrait" aria-hidden="true">{SITE.author.initials}</div>
+    </section>
+
+    {copy.sections.map((section) => (
+      <section class="about-grid">
+        <h3>{section.h}</h3>
+        <div class="prose">
+          {section.ps.map((p) => <p>{p}</p>)}
+        </div>
+      </section>
+    ))}
+
+    <section class="about-grid">
+      <h3>{copy.contact.h}</h3>
+      <div class="prose">
+        <p set:html={copy.contact.bodyHtml} />
+        <p set:html={copy.contact.colophonHtml} />
+      </div>
+    </section>
+  </div>
+</BaseLayout>

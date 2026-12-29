@@ -1,0 +1,89 @@
+---
+import BaseLayout from "~/layouts/BaseLayout.astro";
+import { countTags } from "~/lib/posts";
+import { SITE, BRAND } from "~/consts";
+import { isLocale, useTranslations, localePath } from "~/i18n";
+import {
+  buildBreadcrumbEntity,
+  buildCollectionPageEntity,
+  buildItemListEntity,
+} from "~/lib/schema";
+
+const { lang: locale } = Astro.params;
+if (!isLocale(locale)) return new Response(null, { status: 404 });
+const t = useTranslations(locale);
+
+const tags = countTags(await Astro.locals.store.posts(locale));
+
+const siteOrigin = Astro.site ?? new URL(SITE.url);
+const canonicalUrl = new URL(Astro.url.pathname, siteOrigin).toString();
+const jsonLd = [
+  buildBreadcrumbEntity(
+    [
+      { name: t.nav.home, url: new URL(localePath(locale, "/"), siteOrigin).toString() },
+      { name: t.tagsIndex.title, url: canonicalUrl },
+    ],
+    canonicalUrl,
+  ),
+  buildItemListEntity(
+    tags.map(({ slug, label }) => ({
+      name: label,
+      url: localePath(locale, `/tags/${encodeURIComponent(slug)}`),
+    })),
+    canonicalUrl,
+  ),
+  buildCollectionPageEntity(canonicalUrl, locale, {
+    name: t.tagsIndex.title,
+    description: t.tagsIndex.descriptionMeta,
+  }),
+];
+---
+
+<BaseLayout
+  locale={locale}
+  title={`${t.tagsIndex.title} · ${BRAND}`}
+  description={t.tagsIndex.descriptionMeta}
+  altPath="/tags"
+  jsonLd={jsonLd}
+>
+  <section class="shell">
+    <div class="tag-cloud">
+      <span class="eyebrow">{t.tagsIndex.eyebrow(tags.length)}</span>
+      <h1>{t.tagsIndex.heading}</h1>
+      <p class="sub">
+        {t.tagsIndex.lede}
+      </p>
+      <div class="tag-grid">
+        {
+          tags.map(({ slug, label, count }) => (
+            <a href={localePath(locale, `/tags/${encodeURIComponent(slug)}`)} class="tag-cell">
+              <div>
+                <div style="display: flex; align-items: center; gap: 6px; color: var(--muted-2); font-family: var(--font-mono); font-size: 11px;">
+                  <svg
+                    width="12"
+                    height="12"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M4 9h16M4 15h16M10 3L8 21M16 3l-2 18" />
+                  </svg>
+                  {slug}
+                </div>
+                <div class="name" style="margin-top: 8px;">
+                  {label}
+                </div>
+              </div>
+              <span class="count tabular">
+                {String(count).padStart(2, "0")} {t.tagsIndex.postsSuffix}
+              </span>
+            </a>
+          ))
+        }
+      </div>
+    </div>
+  </section>
+</BaseLayout>

@@ -1,0 +1,73 @@
+---
+import BaseLayout from "~/layouts/BaseLayout.astro";
+import { SITE, BRAND } from "~/consts";
+import { isLocale, useTranslations, localePath } from "~/i18n";
+import { buildProfilePageEntity, buildBreadcrumbEntity } from "~/lib/schema";
+
+const { lang: locale } = Astro.params;
+if (!isLocale(locale)) return new Response(null, { status: 404 });
+const t = useTranslations(locale);
+const copy = await Astro.locals.store.page(locale, "cv", { lang: locale });
+
+const siteOrigin = Astro.site ?? new URL(SITE.url);
+const canonicalUrl = new URL(Astro.url.pathname, siteOrigin).toString();
+const jsonLd = [
+  buildBreadcrumbEntity(
+    [
+      { name: t.nav.home, url: new URL(localePath(locale, "/"), siteOrigin).toString() },
+      { name: copy.title, url: canonicalUrl },
+    ],
+    canonicalUrl,
+  ),
+  buildProfilePageEntity(canonicalUrl, locale, {
+    name: copy.title,
+    description: copy.descriptionMeta,
+  }),
+];
+---
+
+<BaseLayout
+  locale={locale}
+  title={`${copy.title} · ${BRAND}`}
+  description={copy.descriptionMeta}
+  altPath="/cv"
+  jsonLd={jsonLd}
+>
+  <section class="blog-head">
+    <div class="shell">
+      <span class="eyebrow">{copy.eyebrow}</span>
+      <h1>{copy.heading}</h1>
+      <p set:html={copy.ledeHtml} />
+    </div>
+  </section>
+
+  <div class="shell">
+    <section class="about-grid">
+      <h3>{copy.education.h}</h3>
+      <div class="prose">
+        <ul>
+          {copy.education.items.map((item) => <li set:html={item.html} />)}
+        </ul>
+      </div>
+    </section>
+
+    <section class="about-grid">
+      <h3>{copy.projects.h}</h3>
+      <div class="prose">
+        <p>{copy.projects.lede}</p>
+        <ul>
+          {copy.projects.items.map((item) => <li set:html={item.html} />)}
+        </ul>
+      </div>
+    </section>
+
+    <section class="about-grid">
+      <h3>{copy.awards.h}</h3>
+      <div class="prose">
+        <ul>
+          {copy.awards.items.map((item) => <li set:html={item.html} />)}
+        </ul>
+      </div>
+    </section>
+  </div>
+</BaseLayout>

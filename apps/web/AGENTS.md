@@ -8,16 +8,30 @@ astro dev --background
 
 Manage the background server with `astro dev stop`, `astro dev status`, and `astro dev logs`.
 
-## Content / Local D1
+## Cloudflare
 
-Before `astro dev` works, local D1 needs the schema and seed data:
+The Worker is configured in `cloudflare.config.ts` and driven with `cf`. There is no Wrangler config; don't add one.
+
+`cf d1` commands act on the **live** database unless you pass `--local`. The scripts below are local unless they say `--remote`.
+
+## Content
+
+The site reads everything from D1. Edit the files in `content/`, then import them:
 
 ```
-wrangler d1 migrations apply mert-gg-posts --local
-pnpm seed:posts
+pnpm db:migrate        # once, and after adding a migration
+pnpm content:import    # after any change in content/
+pnpm og                # after adding a post: draws its share image into public/
 ```
 
-Run `pnpm seed:posts` again after editing any file in `content/posts/*.md` to sync changes into local D1.
+`content:import` updates existing rows, so it is safe to run again. `--prune` also deletes posts that no longer have a file, `--dry-run` only checks the files, `--remote` writes to the live database.
+
+- `content/posts/{tr,en}/<slug>.md`: posts. `translationKey` links the two languages.
+- `content/pages/{tr,en}/*.json`: text of the home, about, CV and colophon pages. Both languages need the same fields.
+- `content/topics.json`, `content/tags.json`: topics and tag labels. A post can only use tags listed here.
+- `content/drafts/`: not imported.
+
+Pages are cached for five minutes, so a live content change takes about that long to show.
 
 ## Documentation
 
@@ -28,6 +42,5 @@ Consult these guides before working on related tasks:
 - [Adding pages, dynamic routes, or middleware](https://docs.astro.build/en/guides/routing/)
 - [Working with Astro components](https://docs.astro.build/en/basics/astro-components/)
 - [Using React, Vue, Svelte, or other framework components](https://docs.astro.build/en/guides/framework-components/)
-- [Adding or managing content](https://docs.astro.build/en/guides/content-collections/)
 - [Adding styles or using Tailwind](https://docs.astro.build/en/guides/styling/)
 - [Supporting multiple languages](https://docs.astro.build/en/guides/internationalization/)

@@ -1,24 +1,34 @@
-const MONTHS_SHORT = ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara'];
-const MONTHS_LONG = [
-  'Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran',
-  'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık',
-];
+import type { Locale } from "~/i18n";
 
-function parseIsoDate(iso: string): Date {
-  return new Date(`${iso}T00:00:00Z`);
+const INTL_LOCALE: Record<Locale, string> = { tr: "tr-TR", en: "en-US" };
+
+const shortCache = new Map<Locale, Intl.DateTimeFormat>();
+const longCache = new Map<Locale, Intl.DateTimeFormat>();
+
+function shortFmt(locale: Locale): Intl.DateTimeFormat {
+  let f = shortCache.get(locale);
+  if (!f) {
+    f = new Intl.DateTimeFormat(INTL_LOCALE[locale], { day: "2-digit", month: "short", year: "numeric" });
+    shortCache.set(locale, f);
+  }
+  return f;
 }
 
-export function formatDateShort(iso: string): string {
-  const date = parseIsoDate(iso);
-  const day = String(date.getUTCDate()).padStart(2, '0');
-  return `${day} ${MONTHS_SHORT[date.getUTCMonth()]} ${date.getUTCFullYear()}`;
+function longFmt(locale: Locale): Intl.DateTimeFormat {
+  let f = longCache.get(locale);
+  if (!f) {
+    f = new Intl.DateTimeFormat(INTL_LOCALE[locale], { day: "numeric", month: "long", year: "numeric" });
+    longCache.set(locale, f);
+  }
+  return f;
 }
 
-export function formatDateLong(iso: string): string {
-  const date = parseIsoDate(iso);
-  return `${date.getUTCDate()} ${MONTHS_LONG[date.getUTCMonth()]} ${date.getUTCFullYear()}`;
+export function formatDate(d: Date | string, locale: Locale): string {
+  const dt = typeof d === "string" ? new Date(d) : d;
+  return shortFmt(locale).format(dt);
 }
 
-export function formatReadingTime(minutes: number): string {
-  return `${minutes} dk okuma`;
+export function formatDateLong(d: Date | string, locale: Locale): string {
+  const dt = typeof d === "string" ? new Date(d) : d;
+  return longFmt(locale).format(dt);
 }
