@@ -8,7 +8,7 @@ The source of [mert.gg](https://mert.gg), a personal blog in Turkish and English
 
 ## How it works
 
-Posts and page text live in D1, not in this repository. To write or edit, the owner exports them to Markdown and JSON files in `content/`, a folder that git ignores, and imports them again. The import checks the files, renders the Markdown to HTML with highlighted code, and writes both to D1. The Worker reads D1 and renders each page on request, and Cloudflare caches the result for five minutes.
+Posts and page text live in D1, not in this repository. To write or edit, the owner exports them to Markdown and JSON files in `content/`, a folder that git ignores, and imports them again. The import checks the files, renders the Markdown to HTML with highlighted code, and writes both to D1. The share image of each post is drawn on the owner's computer and kept in [R2](https://developers.cloudflare.com/r2/), Cloudflare's file storage. The Worker reads D1 and renders each page on request, and Cloudflare caches the result for five minutes.
 
 So there are two separate ways to update the site: importing content changes what it says, deploying changes how it works.
 
@@ -39,7 +39,7 @@ The site is then at `http://localhost:4321`.
 | `pnpm db:migrate` | Apply migrations to the local database |
 | `pnpm content:import` | Load `content/` into the local database, or the sample if there is no `content/` |
 | `pnpm content:export` | Write the local database to `content/` |
-| `pnpm og` | Draw the share images that are missing |
+| `pnpm og` | Draw the share images that are missing, into local storage |
 
 These work with the live site, and need `pnpm exec cf auth login` first:
 
@@ -47,6 +47,7 @@ These work with the live site, and need `pnpm exec cf auth login` first:
 | :-- | :-- |
 | `pnpm content:export --remote` | Write the live posts and page text to `content/` (`--force` replaces what is there) |
 | `pnpm content:import --remote` | Load `content/` into the live database |
+| `pnpm og --remote` | Draw the share images that the live site is missing (`--force` redraws all of them) |
 | `pnpm run deploy` | Deploy the Worker |
 | `pnpm go-live` | First launch on a new account: fill the live database, check it, deploy (`--local` rehearses) |
 
@@ -74,7 +75,7 @@ translationKey: "cold-start-peace"
 | `draft` | No | Keeps the post off the site |
 | `image`, `canonical`, `noindex` | No | Own share image, original address, hide from search engines |
 
-Then run `pnpm content:import` to see it locally and `pnpm og` to draw its share image. `pnpm content:import --remote` publishes the text; a new share image goes out with `pnpm run deploy`.
+Then run `pnpm content:import` to see it locally and `pnpm og` to draw its share image. `pnpm content:import --remote` and `pnpm og --remote` publish them, with no deploy needed.
 
 D1 holds the only published copy, so keep your own backup of `content/` if you want one.
 
@@ -83,14 +84,14 @@ D1 holds the only published copy, so keep your own backup of `content/` if you w
 ```
 sample-content/ Example posts and page text for a local site
 migrations/     D1 schema
-public/         Icons and share images, served as they are
+public/         Icons, served as they are
 scripts/        Content import and export, share images, first launch
 src/            The Astro site: pages, layouts, components, texts in both languages
 docs/           Design notes and guides for coding agents
-cloudflare.config.ts    Worker name, address and database
+cloudflare.config.ts    Worker name, address, database and image bucket
 ```
 
-To run your own copy, replace the database id and address in `cloudflare.config.ts`, the database id in the `db:migrate` script, and the details in `src/consts.ts`.
+To run your own copy, create a bucket for the share images with `pnpm exec cf r2 buckets create --name <name>`. Then replace the database id, bucket name and address in `cloudflare.config.ts`, the database id in the `db:migrate` script, and the details in `src/consts.ts`.
 
 ## Contributing
 

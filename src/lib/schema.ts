@@ -261,7 +261,7 @@ export function buildPostGraph(
   ];
 }
 
-/** Resolve the post's OG image URL — explicit override or the PNG made by `pnpm og`. */
+/** Resolve the post's OG image URL — explicit override or the PNG that `pnpm og` put in R2. */
 export function postOgImageUrl(post: Post): string {
   if (post.image) return abs(post.image);
   return abs(`${getPostUrl(post)}og.png`);

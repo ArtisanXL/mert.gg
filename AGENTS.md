@@ -16,19 +16,19 @@ Manage the background server with `astro dev stop`, `astro dev status`, and `ast
 
 The Worker is configured in `cloudflare.config.ts` and driven with `cf`. There is no Wrangler config; don't add one.
 
-`cf d1` commands act on the **live** database unless you pass `--local`. The scripts below are local unless they say `--remote`.
+`cf d1` and `cf r2` commands act on the **live** database unless you pass `--local`. The scripts below are local unless they say `--remote`.
 
 `pnpm go-live` is run by the owner on their own computer, signed in with `cf auth login`. It writes to the live database and deploys; it asks first, never deletes a post and never moves the mert.gg address. `pnpm go-live --local` rehearses it.
 
 ## Content
 
-The site reads everything from D1, and D1 is the source: posts and page text are not in git. `content/` is ignored; never commit it. Export, edit, then import:
+The site reads everything from D1, and D1 is the source: posts and page text are not in git. Share images are in the R2 bucket `mert-gg-images` under the same path as their address, and not in git either. `content/` is ignored; never commit it. Export, edit, then import:
 
 ```
 pnpm db:migrate        # once, and after adding a migration
 pnpm content:export --remote   # owner only: the live content into content/
 pnpm content:import    # after any change in content/
-pnpm og                # after adding a post: draws its share image into public/
+pnpm og                # after adding a post: draws its share image into local R2
 ```
 
 `content:import` updates existing rows, so it is safe to run again. Without a `content/` folder it loads `sample-content/`, only locally. `--prune` also deletes posts that no longer have a file, so export right before using it with `--remote`; `--dry-run` only checks the files, `--remote` writes to the live database.
