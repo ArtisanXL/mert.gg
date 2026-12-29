@@ -148,6 +148,9 @@ vite.config.ts.timestamp-*
 # Astro
 .astro/
 
+# Posts and page text live in D1; `pnpm content:export` writes them here
+/content/
+
 # Cloudflare (cf build output, generated types, local D1)
 .cloudflare/
 .wrangler/

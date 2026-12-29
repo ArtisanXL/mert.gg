@@ -1,0 +1,29 @@
+{
+  "title": "mert.gg",
+  "descriptionMeta": "Bu metin örnektir.",
+  "eyebrow": "/index",
+  "headline": "Örnek ana sayfa",
+  "intro": "Selam, ben {name}. Bu metin örnektir.",
+  "ctaAll": "Tüm yazılar",
+  "ctaAbout": "Hakkımda",
+  "featuredEyebrow": "Öne çıkanlar",
+  "featuredHeading": "Öne çıkanlar",
+  "featuredLink": "Tüm yazılar",
+  "feedEyebrow": "Son yazılar",
+  "feedHeading": "Son yazılar",
+  "feedLink": "Tüm yazılar",
+  "nowEyebrow": "Şu sıralar",
+  "nowHeading": "Şu sıralar",
+  "nowBody": "Bu metin örnektir.",
+  "stackEyebrow": "/stack",
+  "stack": [
+    [
+      "Backend",
+      "PHP"
+    ],
+    [
+      "Edge",
+      "Workers"
+    ]
+  ]
+}

@@ -1,5 +1,6 @@
 /**
  * Copies `content/` into D1. Safe to run again: rows are updated in place.
+ * Without a `content/` folder, the local database gets `sample-content/`.
  *
  *   pnpm content:import            local database
  *   pnpm content:import --remote   the live database
@@ -11,7 +12,7 @@ import { access } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs, promisify } from "node:util";
 import config from "../cloudflare.config.ts";
-import { findProblems, readContent } from "./lib/content.ts";
+import { contentDir, findProblems, readContent } from "./lib/content.ts";
 import { chunk, pruneStatements, toStatements } from "./lib/statements.ts";
 
 const { values: options } = parseArgs({
@@ -23,7 +24,7 @@ const { values: options } = parseArgs({
 });
 
 const root = join(import.meta.dirname, "..");
-const content = await readContent(join(root, "content"));
+const content = await readContent(await contentDir(root, { sample: !options.remote }));
 const problems = findProblems(content);
 if (problems.length > 0) {
   console.error(problems.join("\n"));

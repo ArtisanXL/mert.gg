@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import config from "../cloudflare.config.ts";
-import { readContent } from "./lib/content.ts";
+import { contentDir, readContent } from "./lib/content.ts";
 import { comparePosts, postKeys, type RawResult } from "./lib/live-posts.ts";
 
 const { values: options } = parseArgs({
@@ -57,7 +57,7 @@ function query(sql: string): RawResult {
   return result?.success ? result : stop("D1 sorguya yanıt vermedi.");
 }
 
-const { posts } = await readContent(join(root, "content"));
+const { posts } = await readContent(await contentDir(root, { sample: options.local }));
 
 if (!options.local) {
   const who = ask<{ authenticated: boolean }>("auth", "whoami");

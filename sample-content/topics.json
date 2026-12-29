@@ -1,0 +1,24 @@
+[
+  {
+    "slug": "sample-topic",
+    "match": {
+      "all": [
+        "edge"
+      ],
+      "any": [
+        "laravel",
+        "performans"
+      ]
+    },
+    "tr": {
+      "title": "Örnek konu",
+      "descriptionMeta": "Etiketleri eşleşen yazıları bir araya getiren örnek konu.",
+      "intro": "Bir konu, etiketleri eşleşen yazıları toplar. Bu metin örnektir."
+    },
+    "en": {
+      "title": "Sample topic",
+      "descriptionMeta": "A sample topic that gathers posts by their tags.",
+      "intro": "A topic gathers the posts whose tags match. This text is a sample."
+    }
+  }
+]

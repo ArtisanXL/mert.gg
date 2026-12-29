@@ -1,5 +1,5 @@
 /** Reads `content/` and turns it into the rows that go into D1. */
-import { readFile, readdir } from "node:fs/promises";
+import { access, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { createMarkdownProcessor } from "@astrojs/markdown-remark";
 import matter from "gray-matter";
@@ -142,6 +142,17 @@ export function findProblems({ posts, tags }: Pick<Content, "posts" | "tags">): 
     versions.set(key, name);
   }
   return problems;
+}
+
+/**
+ * `content/` is not in git: `pnpm content:export` makes it. Without it, a local
+ * site can use the sample, but nothing meant for the live site may.
+ */
+export async function contentDir(root: string, { sample }: { sample: boolean }): Promise<string> {
+  const own = join(root, "content");
+  if (await access(own).then(() => true, () => false)) return own;
+  if (sample) return join(root, "sample-content");
+  throw new Error("There is no content/ folder. Get it from the live database first: pnpm content:export --remote");
 }
 
 export async function readContent(dir: string): Promise<Content> {

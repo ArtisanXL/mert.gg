@@ -31,7 +31,11 @@ jobs:
         run: pnpm check
       - name: Unit tests
         run: pnpm test
-      - name: Load the content into an empty local database
-        run: pnpm db:migrate && pnpm content:import
+      - name: Load the sample content into an empty local database, and get it back
+        run: |
+          pnpm db:migrate
+          pnpm content:import
+          pnpm content:export
+          diff -r sample-content content
       - name: Build
         run: pnpm build

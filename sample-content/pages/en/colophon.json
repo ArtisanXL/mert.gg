@@ -1,0 +1,41 @@
+{
+  "title": "Colophon",
+  "descriptionMeta": "This text is a sample.",
+  "eyebrow": "/colophon",
+  "heading": "Colophon",
+  "ledeHtml": "<a class=\"link\" href=\"mailto:{email}\">{email}</a>",
+  "code": {
+    "h": "Code",
+    "items": [
+      "This text is a sample."
+    ]
+  },
+  "hosting": {
+    "h": "Hosting",
+    "items": [
+      "This text is a sample."
+    ]
+  },
+  "typography": {
+    "h": "Typography",
+    "items": [
+      "This text is a sample."
+    ]
+  },
+  "seo": {
+    "h": "SEO",
+    "body": "This text is a sample."
+  },
+  "writing": {
+    "h": "Writing",
+    "body": "This text is a sample."
+  },
+  "source": {
+    "h": "Source",
+    "bodyHtml": "<a class=\"link\" href=\"{sourceHref}\">Source</a>"
+  },
+  "thanks": {
+    "h": "Thanks",
+    "body": "This text is a sample."
+  }
+}

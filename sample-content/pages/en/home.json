@@ -1,0 +1,29 @@
+{
+  "title": "mert.gg",
+  "descriptionMeta": "This text is a sample.",
+  "eyebrow": "/index",
+  "headline": "Sample home page",
+  "intro": "Hi, I'm {name}. This text is a sample.",
+  "ctaAll": "All posts",
+  "ctaAbout": "About",
+  "featuredEyebrow": "Featured",
+  "featuredHeading": "Featured",
+  "featuredLink": "All posts",
+  "feedEyebrow": "Latest posts",
+  "feedHeading": "Latest posts",
+  "feedLink": "All posts",
+  "nowEyebrow": "Now",
+  "nowHeading": "Now",
+  "nowBody": "This text is a sample.",
+  "stackEyebrow": "/stack",
+  "stack": [
+    [
+      "Backend",
+      "PHP"
+    ],
+    [
+      "Edge",
+      "Workers"
+    ]
+  ]
+}
