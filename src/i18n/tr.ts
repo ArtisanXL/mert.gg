@@ -1,3 +1,5 @@
+import { SITE } from "~/consts";
+
 export const tr = {
   htmlLang: "tr",
   ogLocale: "tr_TR",
@@ -47,7 +49,7 @@ export const tr = {
     title: "Yazılar",
     titleMeta: "Yazılar · Laravel ve edge notları · mert.gg",
     descriptionMeta:
-      "mert.gg'in tüm yazıları — Laravel, Cloudflare Workers, D1 ve edge mimarisi üzerine pratik notlar. Etikete göre filtrele veya kaydır.",
+      `${SITE.author.name} imzalı tüm yazılar — Laravel, Cloudflare Workers, D1 ve edge mimarisi üzerine pratik notlar. Etikete göre filtrele veya kaydır.`,
     eyebrow: (n: number) => `/yazılar — ${n} adet`,
     heading: "Arşiv",
     lede: "Yazdığım her şey burada. Etiketle daralt, başlıkta ara, ya da sadece kaydırarak gez.",

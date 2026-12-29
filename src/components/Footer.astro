@@ -49,9 +49,7 @@ const topics = await Astro.locals.store.topics(locale);
       <div>
         <h4>{t.footer.connect}</h4>
         <div class="footer-list">
-          <a href={SITE.author.github} target="_blank" rel="noreferrer">GitHub</a>
-          <a href={SITE.author.twitter} target="_blank" rel="noreferrer">Twitter</a>
-          <a href={SITE.author.linkedin} target="_blank" rel="noreferrer">LinkedIn</a>
+          {SITE.social.map(({ label, href }) => <a href={href} target="_blank" rel="noreferrer">{label}</a>)}
           <a href={`mailto:${SITE.author.email}`}>{SITE.author.email}</a>
         </div>
       </div>

@@ -19,7 +19,7 @@ export async function GET({ locals: { store } }: APIContext) {
   lines.push("");
 
   lines.push("## About");
-  lines.push(`- [About the author](${SITE.url}/en/about/): Personal background, how the blog started, and how to get in touch.`);
+  lines.push(`- [About ${SITE.author.name}](${SITE.url}/en/about/): Personal background, how the blog started, and how to get in touch.`);
   lines.push(`- [CV](${SITE.url}/en/cv/): Education, projects, and awards — the short version.`);
   lines.push(`- [Colophon](${SITE.url}/en/colophon/): How this site is built — Astro 7 on Cloudflare Workers, content in D1.`);
   lines.push("");

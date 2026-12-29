@@ -25,7 +25,7 @@ pnpm content:import
 pnpm dev
 ```
 
-The site is then at `http://localhost:4321`.
+The site is then at `http://localhost:4321`. It shows "mert.gg" as the author. To show a name and profile links, copy `.env.example` to `.env` and fill it in.
 
 ## Commands
 
@@ -41,7 +41,7 @@ The site is then at `http://localhost:4321`.
 | `pnpm content:export` | Write the local database to `content/` |
 | `pnpm og` | Draw the share images that are missing, into local storage |
 
-These work with the live site, and need `pnpm exec cf auth login` first:
+These work with the live site, and need `pnpm exec cf auth login` first. The last three also need `.env`: its values are built into the site, so deploy again after changing them.
 
 | Command | What it does |
 | :-- | :-- |
@@ -91,7 +91,7 @@ docs/           Design notes and guides for coding agents
 cloudflare.config.ts    Worker name, address, database and image bucket
 ```
 
-To run your own copy, create a bucket for the share images with `pnpm exec cf r2 buckets create --name <name>`. Then replace the database id, bucket name and address in `cloudflare.config.ts`, the database id in the `db:migrate` script, and the details in `src/consts.ts`.
+To run your own copy, create a bucket for the share images with `pnpm exec cf r2 buckets create --name <name>`. Then replace the database id, bucket name and address in `cloudflare.config.ts`, the database id in the `db:migrate` script, and the details in `src/consts.ts` and `.env`.
 
 ## Contributing
 

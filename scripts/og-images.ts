@@ -19,6 +19,9 @@ const { values: options } = parseArgs({
   options: { remote: { type: "boolean", default: false }, force: { type: "boolean", default: false } },
 });
 
+// These images show the name.
+if (options.remote) await import("./require-author.ts");
+
 const root = join(import.meta.dirname, "..");
 const bucket = (config as { worker: { env: { SHARE_IMAGES: { name: string } } } }).worker.env.SHARE_IMAGES.name;
 

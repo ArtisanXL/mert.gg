@@ -16,9 +16,9 @@
     "db:migrate": "cf d1 migrations apply a1fba405-61dd-438a-a990-d78af7f5ff1d --local",
     "content:import": "node scripts/import-content.ts",
     "content:export": "node scripts/export-content.ts",
-    "og": "node scripts/og-images.ts",
-    "deploy": "cf deploy",
-    "go-live": "node scripts/go-live.ts"
+    "og": "node --env-file-if-exists=.env scripts/og-images.ts",
+    "deploy": "node --env-file-if-exists=.env scripts/require-author.ts && cf deploy",
+    "go-live": "node --env-file-if-exists=.env scripts/go-live.ts"
   },
   "dependencies": {
     "@astrojs/cloudflare": "^15.0.0",

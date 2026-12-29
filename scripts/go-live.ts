@@ -22,6 +22,8 @@ const { values: options } = parseArgs({
   },
 });
 
+if (!options.local) await import("./require-author.ts");
+
 const root = join(import.meta.dirname, "..");
 const { worker } = config as { worker: { name: string; env: { DB: { id: string; name: string } } } };
 const database = worker.env.DB;

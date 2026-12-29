@@ -1,29 +1,40 @@
 /**
  * Site-wide metadata that is language-neutral.
  * Strings shown to readers live in `src/i18n/{tr,en}.ts`.
+ *
+ * Who writes the site is not in the repository: it comes from the variables in
+ * `.env.example`. The build puts their values in place of `process.env.*`
+ * (see `astro.config.mjs`), and the scripts read them from `.env`.
  */
+const name = process.env.AUTHOR_NAME || "mert.gg";
+const twitter = process.env.AUTHOR_TWITTER;
+const linkedin = process.env.AUTHOR_LINKEDIN;
+
+/** Accounts linked in the footer and in the structured data. */
+const social = [
+  { label: "GitHub", href: "https://github.com/artisanxl" },
+  ...(twitter ? [{ label: "Twitter", href: `https://twitter.com/${twitter}` }] : []),
+  ...(linkedin ? [{ label: "LinkedIn", href: linkedin }] : []),
+];
+
 export const SITE = {
   url: "https://mert.gg",
-  title: "mert.gg — mert.gg",
+  title: name === "mert.gg" ? name : `mert.gg — ${name}`,
   author: {
-    name: "mert.gg",
+    name,
     email: "hi@mert.gg",
-    handle: "@example",
-    twitter: "https://twitter.com/example",
-    github: "https://github.com/artisanxl",
-    linkedin: "https://tr.linkedin.com/in/example",
+    handle: twitter ? `@${twitter}` : undefined,
     avatar: "/avatar.svg",
-    initials: "MD",
+    initials: name
+      .split(/\s+/)
+      .map((word) => word.charAt(0).toUpperCase())
+      .join(""),
   },
   sourceRepo: "https://github.com/ArtisanXL/astro-blog",
   themeColor: "#ff5c1f",
   ogImage: "/og-default.png",
-  social: [
-    { label: "GitHub", href: "https://github.com/artisanxl" },
-    { label: "Twitter", href: "https://twitter.com/example" },
-    { label: "LinkedIn", href: "https://tr.linkedin.com/in/example" },
-  ],
-} as const;
+  social,
+};
 
 export type SiteConfig = typeof SITE;
 

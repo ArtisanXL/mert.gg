@@ -1,3 +1,4 @@
+import { SITE } from "~/consts";
 import type { Strings } from "./tr";
 
 export const en: Strings = {
@@ -49,7 +50,7 @@ export const en: Strings = {
     title: "Writing",
     titleMeta: "Writing · Laravel & edge notes · mert.gg",
     descriptionMeta:
-      "All writing by mert.gg — practical notes on Laravel, Cloudflare Workers, D1, and edge architecture. Filter by tag or scroll through.",
+      `All writing by ${SITE.author.name} — practical notes on Laravel, Cloudflare Workers, D1, and edge architecture. Filter by tag or scroll through.`,
     eyebrow: (n: number) => `/writing — ${n} posts`,
     heading: "Archive",
     lede: "Everything I've written, in one place. Filter by tag, search by title, or just scroll.",

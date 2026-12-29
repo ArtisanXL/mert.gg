@@ -20,6 +20,10 @@ The Worker is configured in `cloudflare.config.ts` and driven with `cf`. There i
 
 `pnpm go-live` is run by the owner on their own computer, signed in with `cf auth login`. It writes to the live database and deploys; it asks first, never deletes a post and never moves the mert.gg address. `pnpm go-live --local` rehearses it.
 
+## The author's name
+
+The name and profile links of the author must not be in git, not even in a commit message or a picture. They come from `.env` (see `.env.example`), and the build writes them into the Worker. `pnpm run deploy` and `pnpm og --remote` stop when they are missing; don't call `cf deploy` directly.
+
 ## Content
 
 The site reads everything from D1, and D1 is the source: posts and page text are not in git. Share images are in the R2 bucket `mert-gg-images` under the same path as their address, and not in git either. `content/` is ignored; never commit it. Export, edit, then import:
