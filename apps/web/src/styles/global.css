@@ -10,7 +10,7 @@
 
 @theme {
   --font-sans:
-    "Geist", ui-sans-serif, system-ui, -apple-system, "Inter", "Segoe UI", Roboto,
+    "Geist Variable", "Geist", ui-sans-serif, system-ui, -apple-system, "Inter", "Segoe UI", Roboto,
     "Helvetica Neue", Arial, sans-serif;
   --font-mono:
     "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
