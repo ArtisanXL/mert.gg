@@ -97,6 +97,8 @@ function buildNode({ title, tags, locale }: OgRenderInput) {
       style: {
         display: "flex",
         flexDirection: "column",
+        // Satori, like CSS, adds padding and borders to the size otherwise.
+        boxSizing: "border-box",
         width: "100%",
         height: "100%",
         background: BG,
@@ -246,6 +248,7 @@ function buildNode({ title, tags, locale }: OgRenderInput) {
                           display: "flex",
                           alignItems: "center",
                           justifyContent: "center",
+                          boxSizing: "border-box",
                           width: 44,
                           height: 44,
                           borderRadius: 999,
