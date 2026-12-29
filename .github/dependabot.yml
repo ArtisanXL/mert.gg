@@ -1,0 +1,25 @@
+# Security updates come as soon as there is a fix; the rest once a week.
+version: 2
+updates:
+  - package-ecosystem: npm # also reads pnpm-lock.yaml
+    directory: /
+    schedule:
+      interval: weekly
+      timezone: Europe/Istanbul
+    groups:
+      # Small updates share one pull request, a major version gets its own.
+      minor-and-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+      security:
+        applies-to: security-updates
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      timezone: Europe/Istanbul
+    groups:
+      actions:
+        patterns: ["*"]
