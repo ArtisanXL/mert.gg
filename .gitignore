@@ -152,3 +152,7 @@ vite.config.ts.timestamp-*
 .cloudflare/
 .wrangler/
 .dev.vars
+
+# Editors and macOS
+.idea/
+.DS_Store

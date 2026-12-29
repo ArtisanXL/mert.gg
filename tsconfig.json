@@ -1,6 +1,8 @@
 {
-  "extends": ["astro/tsconfigs/strict", "../../tsconfig.base.json"],
+  "extends": "astro/tsconfigs/strict",
   "compilerOptions": {
+    "target": "ES2022",
+    "noUncheckedIndexedAccess": true,
     "paths": { "~/*": ["./src/*"] }
   },
   "include": [".astro/types.d.ts", ".cloudflare/types/**/*", "**/*"],
