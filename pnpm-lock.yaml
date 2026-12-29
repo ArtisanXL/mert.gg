@@ -46,8 +46,8 @@ importers:
         specifier: ^7.3.0
         version: 7.4.0(supports-color@10.2.2)
       '@fontsource/geist':
-        specifier: 5.2.8
-        version: 5.2.8
+        specifier: 6.0.0
+        version: 6.0.0
       '@resvg/resvg-js':
         specifier: 2.6.2
         version: 2.6.2
@@ -551,8 +551,8 @@ packages:
   '@fontsource-variable/geist@5.2.8':
     resolution: {integrity: sha512-cJ6m9e+8MQ5dCYJsLylfZrgBh6KkG4bOLckB35Tr9J/EqdkEM6QllH5PxqP1dhTvFup+HtMRPuz9xOjxXJggxw==}
 
-  '@fontsource/geist@5.2.8':
-    resolution: {integrity: sha512-pI54klK6vz8fVpAVyV+iODGLEzw73cs1XJqV9PIXgW8MYMmBcwK6lKKaWqJrNHwEx8ppz9cuhussb6arXQ/PVQ==}
+  '@fontsource/geist@6.0.0':
+    resolution: {integrity: sha512-UEeTsTDYC2wiisdqgYh8pKF269Xzrm5uAa4P33j6bwLiT+Y0726/l8q+mFsofiMhX7dQTTctgcqqQawOkS1Wkw==}
 
   '@fontsource/instrument-serif@5.2.8':
     resolution: {integrity: sha512-s+bkz+syj2rO00Rmq9g0P+PwuLig33DR1xDR8pTWmovH1pUjwnncrFk++q9mmOex8fUQ7oW80gPpPDaw7V1MMw==}
@@ -3669,7 +3669,7 @@ snapshots:
 
   '@fontsource-variable/geist@5.2.8': {}
 
-  '@fontsource/geist@5.2.8': {}
+  '@fontsource/geist@6.0.0': {}
 
   '@fontsource/instrument-serif@5.2.8': {}
 
