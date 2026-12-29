@@ -1,0 +1,97 @@
+---
+import BaseLayout from "~/layouts/BaseLayout.astro";
+import PostRow from "~/components/PostRow.astro";
+import { SITE, BRAND } from "~/consts";
+import { isLocale, useTranslations, localePath } from "~/i18n";
+import { getPostUrl } from "~/lib/posts";
+import { isInTopic } from "~/lib/topics";
+import {
+  buildBreadcrumbEntity,
+  buildCollectionPageEntity,
+  buildItemListEntity,
+} from "~/lib/schema";
+
+const { lang: locale, topic: slug } = Astro.params;
+if (!isLocale(locale)) return new Response(null, { status: 404 });
+
+const t = useTranslations(locale);
+const { store } = Astro.locals;
+const [topics, allPosts] = await Promise.all([store.topics(locale), store.posts(locale)]);
+const topic = topics.find((tp) => tp.slug === slug);
+if (!topic) return new Response(null, { status: 404 });
+
+// Chronological — earliest first (read in order).
+const posts = allPosts
+  .filter((p) => isInTopic(p, topic))
+  .sort((a, b) => a.pubDate.valueOf() - b.pubDate.valueOf());
+
+const homeHref = localePath(locale, "/");
+const topicsHref = localePath(locale, "/topics");
+
+const siteOrigin = Astro.site ?? new URL(SITE.url);
+const canonicalUrl = new URL(Astro.url.pathname, siteOrigin).toString();
+const description = `${topic.intro.split(".")[0]}.`;
+
+const jsonLd = [
+  buildBreadcrumbEntity(
+    [
+      { name: t.nav.home, url: new URL(homeHref, siteOrigin).toString() },
+      { name: t.topicsIndex.title, url: new URL(topicsHref, siteOrigin).toString() },
+      { name: topic.title, url: canonicalUrl },
+    ],
+    canonicalUrl,
+  ),
+  buildItemListEntity(
+    posts.map((p) => ({
+      name: p.title,
+      url: getPostUrl(p),
+      description: p.description,
+      datePublished: p.pubDate.toISOString(),
+    })),
+    canonicalUrl,
+  ),
+  buildCollectionPageEntity(canonicalUrl, locale, {
+    name: topic.title,
+    description,
+  }),
+];
+---
+
+<BaseLayout
+  locale={locale}
+  title={`${topic.title} · ${BRAND}`}
+  description={topic.description}
+  altPath={`/topics/${topic.slug}`}
+  jsonLd={jsonLd}
+>
+  <section class="blog-head">
+    <div class="shell">
+      <div class="breadcrumbs" style="margin-bottom: 16px;">
+        <a href={homeHref}>~</a>
+        <span>/</span>
+        <a href={topicsHref}>{t.topicDetail.breadcrumb}</a>
+        <span>/</span>
+        <span style="color: var(--fg);">{topic.slug}</span>
+      </div>
+      <span class="eyebrow">{t.topicDetail.eyebrow(posts.length)}</span>
+      <h1>{topic.title}</h1>
+      <p style="max-width: 64ch;">{topic.intro}</p>
+    </div>
+  </section>
+
+  <div class="shell">
+    <div
+      style="font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); padding: 28px 0 8px;"
+    >
+      {t.topicDetail.readNext}
+    </div>
+    <div class="postlist" style="padding-bottom: 32px;">
+      {posts.map((p, i) => <PostRow post={p} index={i} locale={locale} />)}
+    </div>
+    <div style="padding-bottom: 64px;">
+      <a href={topicsHref} style="color: var(--muted); font-size: 14px;">
+        {t.topicDetail.backToTopics}
+      </a>
+    </div>
+  </div>
+</BaseLayout>

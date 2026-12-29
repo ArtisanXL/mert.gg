@@ -1,0 +1,29 @@
+---
+import PostLayout from "~/layouts/PostLayout.astro";
+import { isLocale, otherLocale } from "~/i18n";
+import { counterpartSlug } from "~/lib/posts";
+
+const { lang: locale, slug } = Astro.params;
+if (!isLocale(locale)) return new Response(null, { status: 404 });
+
+const { store } = Astro.locals;
+const [posts, otherPosts] = await Promise.all([
+  store.posts(locale),
+  store.posts(otherLocale(locale)),
+]);
+const index = posts.findIndex((p) => p.slug === slug);
+const post = posts[index];
+if (!post) return new Response(null, { status: 404 });
+
+const html = await store.postHtml(post.id);
+---
+
+<PostLayout
+  post={post}
+  locale={locale}
+  prev={posts[index + 1]}
+  next={posts[index - 1]}
+  altSlug={counterpartSlug(post, otherPosts)}
+>
+  <Fragment set:html={html} />
+</PostLayout>

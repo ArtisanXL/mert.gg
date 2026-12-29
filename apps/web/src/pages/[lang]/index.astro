@@ -1,0 +1,137 @@
+---
+import BaseLayout from "~/layouts/BaseLayout.astro";
+import FeaturedCard from "~/components/FeaturedCard.astro";
+import PostRow from "~/components/PostRow.astro";
+import { getPostUrl } from "~/lib/posts";
+import { SITE } from "~/consts";
+import { isLocale, localePath } from "~/i18n";
+import {
+  buildBlogEntity,
+  buildItemListEntity,
+  buildWebPageEntity,
+} from "~/lib/schema";
+
+const { lang: locale } = Astro.params;
+if (!isLocale(locale)) return new Response(null, { status: 404 });
+
+const { store } = Astro.locals;
+const [copy, posts] = await Promise.all([
+  store.page(locale, "home", { name: SITE.author.name }),
+  store.posts(locale),
+]);
+const featured = posts.filter((p) => p.featured).slice(0, 2);
+const recent = posts.slice(0, 8);
+
+const siteOrigin = Astro.site ?? new URL(SITE.url);
+const canonicalUrl = new URL(Astro.url.pathname, siteOrigin).toString();
+const jsonLd = [
+  buildWebPageEntity(canonicalUrl, locale, {
+    name: copy.title,
+    description: copy.descriptionMeta,
+    breadcrumb: false,
+  }),
+  buildBlogEntity(canonicalUrl, locale, {
+    name: SITE.title,
+    description: copy.descriptionMeta,
+  }),
+  buildItemListEntity(
+    recent.map((p) => ({
+      name: p.title,
+      url: getPostUrl(p),
+      description: p.description,
+      datePublished: p.pubDate.toISOString(),
+    })),
+    canonicalUrl,
+  ),
+];
+---
+
+<BaseLayout
+  locale={locale}
+  title={copy.title}
+  description={copy.descriptionMeta}
+  altPath="/"
+  jsonLd={jsonLd}
+>
+  <section class="hero">
+    <div class="shell">
+      <div class="hero-meta">
+        <span class="dot"></span>
+        <span class="eyebrow">{copy.eyebrow}</span>
+      </div>
+      <h1 class="hero-title">
+        {copy.headline}
+      </h1>
+      <p class="hero-sub">
+        {copy.intro}
+      </p>
+      <div class="hero-cta">
+        <a class="btn btn-primary" href={localePath(locale, "/blog")}>
+          {copy.ctaAll}
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 5l7 7-7 7"/></svg>
+        </a>
+        <a class="btn" href={localePath(locale, "/about")}>{copy.ctaAbout}</a>
+      </div>
+    </div>
+  </section>
+
+  {featured.length > 0 && (
+    <section class="section" style="padding-top: 64px;">
+      <div class="shell">
+        <div class="section-head">
+          <div>
+            <span class="eyebrow">{copy.featuredEyebrow}</span>
+            <h2>{copy.featuredHeading}</h2>
+          </div>
+          <a href={localePath(locale, "/blog")} class="section-link">
+            {copy.featuredLink}
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 5l7 7-7 7"/></svg>
+          </a>
+        </div>
+        <div class="featured-grid">
+          {featured.map((p, i) => <FeaturedCard post={p} index={i} total={featured.length} locale={locale} />)}
+        </div>
+      </div>
+    </section>
+  )}
+
+  <section class="section">
+    <div class="shell">
+      <div class="section-head">
+        <div>
+          <span class="eyebrow">{copy.feedEyebrow}</span>
+          <h2>{copy.feedHeading}</h2>
+        </div>
+        <a href={localePath(locale, "/blog")} class="section-link">
+          {copy.feedLink}
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 5l7 7-7 7"/></svg>
+        </a>
+      </div>
+      <div class="postlist">
+        {recent.map((p, i) => <PostRow post={p} index={i} locale={locale} />)}
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="shell">
+      <div class="about-strip">
+        <div class="about-cell">
+          <span class="eyebrow">{copy.nowEyebrow}</span>
+          <h3>{copy.nowHeading}</h3>
+          <p>
+            {copy.nowBody}
+          </p>
+        </div>
+        <div class="about-cell">
+          <span class="eyebrow">{copy.stackEyebrow}</span>
+          <ul>
+            {copy.stack.map(([k, v]) => (
+              <li><span class="k">{k}</span><span class="v">{v}</span></li>
+            ))}
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+</BaseLayout>

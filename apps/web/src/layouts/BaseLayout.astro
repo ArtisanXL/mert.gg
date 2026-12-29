@@ -1,47 +1,63 @@
 ---
-import '../styles/global.css';
-import Header from '../components/Header.astro';
-import Footer from '../components/Footer.astro';
-import ReadingProgress from '../components/ReadingProgress.astro';
+import "~/styles/global.css";
+// Self-hosted fonts. Vite fingerprints the woff2 assets so they ship from the
+// same origin (no render-blocking call to fonts.googleapis.com).
+import "@fontsource-variable/geist";
+import "@fontsource/jetbrains-mono/400.css";
+import "@fontsource/jetbrains-mono/500.css";
+import "@fontsource/jetbrains-mono/600.css";
+import "@fontsource/instrument-serif/400.css";
+import "@fontsource/instrument-serif/400-italic.css";
+import BaseHead from "~/components/BaseHead.astro";
+import Header from "~/components/Header.astro";
+import Footer from "~/components/Footer.astro";
+import { type Locale, useTranslations } from "~/i18n";
 
 interface Props {
-  title: string;
-  description: string;
-  activeNav?: 'home' | 'posts';
+  locale: Locale;
+  title?: string;
+  description?: string;
+  image?: string;
+  canonicalURL?: string;
+  /** Counterpart path in the other locale, used by the language switcher and hreflang. */
+  altPath?: string;
+  /** Hide the page from search engines. */
+  noindex?: boolean;
+  /** Page-specific JSON-LD entities merged into the global @graph. */
+  jsonLd?: object[];
+  /** Absolute URL of the previous post — emitted as rel=prev in <head>. */
+  prevUrl?: string;
+  /** Absolute URL of the next post — emitted as rel=next in <head>. */
+  nextUrl?: string;
 }
 
-const { title, description, activeNav } = Astro.props;
+const { locale, title, description, image, canonicalURL, altPath, noindex, jsonLd, prevUrl, nextUrl } =
+  Astro.props;
+const t = useTranslations(locale);
 ---
-<!DOCTYPE html>
-<html lang="tr" data-theme="dark">
+
+<!doctype html>
+<html lang={t.htmlLang}>
   <head>
-    <script is:inline>
-      (function () {
-        try {
-          var stored = localStorage.getItem('theme');
-          if (stored === 'light' || stored === 'dark') {
-            document.documentElement.dataset.theme = stored;
-          }
-        } catch (e) {}
-      })();
-    </script>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#2dd4bf" />
-    <meta name="description" content={description} />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&family=Inter:wght@400;450;500;600&family=JetBrains+Mono:wght@400;500;700&display=swap"
-      rel="stylesheet"
+    <BaseHead
+      locale={locale}
+      title={title}
+      description={description}
+      image={image}
+      canonicalURL={canonicalURL}
+      altPath={altPath}
+      noindex={noindex}
+      jsonLd={jsonLd}
+      prevUrl={prevUrl}
+      nextUrl={nextUrl}
     />
-    <title>{title}</title>
   </head>
   <body>
-    <ReadingProgress />
-    <Header active={activeNav} />
-    <slot />
-    <Footer />
+    <a href="#content" class="skip-link">{t.skipLink}</a>
+    <Header locale={locale} altPath={altPath} />
+    <main id="content">
+      <slot />
+    </main>
+    <Footer locale={locale} />
   </body>
 </html>

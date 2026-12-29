@@ -1,0 +1,13 @@
+---
+import type { Tag } from "~/lib/posts";
+import { type Locale, localePath } from "~/i18n";
+
+interface Props {
+  tag: Tag;
+  locale: Locale;
+}
+
+const { tag, locale } = Astro.props;
+---
+
+<a href={localePath(locale, `/tags/${tag.slug}`)} class="tag">{tag.label}</a>

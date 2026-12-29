@@ -1,0 +1,85 @@
+---
+import BaseLayout from "~/layouts/BaseLayout.astro";
+import { SITE, BRAND } from "~/consts";
+import { isLocale } from "~/i18n";
+
+const { lang: locale } = Astro.params;
+if (!isLocale(locale)) return new Response(null, { status: 404 });
+const copy = await Astro.locals.store.page(locale, "colophon", {
+  lang: locale,
+  email: SITE.author.email,
+  sourceHref: SITE.sourceRepo,
+});
+---
+
+<BaseLayout
+  locale={locale}
+  title={`${copy.title} · ${BRAND}`}
+  description={copy.descriptionMeta}
+  altPath="/colophon"
+>
+  <section class="blog-head">
+    <div class="shell">
+      <span class="eyebrow">{copy.eyebrow}</span>
+      <h1>{copy.heading}</h1>
+      <p set:html={copy.ledeHtml} />
+    </div>
+  </section>
+
+  <div class="shell">
+    <section class="about-grid">
+      <h3>{copy.code.h}</h3>
+      <div class="prose">
+        <ul>
+          {copy.code.items.map((html) => <li set:html={html} />)}
+        </ul>
+      </div>
+    </section>
+
+    <section class="about-grid">
+      <h3>{copy.hosting.h}</h3>
+      <div class="prose">
+        <ul>
+          {copy.hosting.items.map((html) => <li set:html={html} />)}
+        </ul>
+      </div>
+    </section>
+
+    <section class="about-grid">
+      <h3>{copy.typography.h}</h3>
+      <div class="prose">
+        <ul>
+          {copy.typography.items.map((html) => <li set:html={html} />)}
+        </ul>
+      </div>
+    </section>
+
+    <section class="about-grid">
+      <h3>{copy.seo.h}</h3>
+      <div class="prose">
+        <p set:html={copy.seo.body} />
+      </div>
+    </section>
+
+    <section class="about-grid">
+      <h3>{copy.writing.h}</h3>
+      <div class="prose">
+        <p set:html={copy.writing.body} />
+      </div>
+    </section>
+
+    <section class="about-grid">
+      <h3>{copy.source.h}</h3>
+      <div class="prose">
+        <p set:html={copy.source.bodyHtml} />
+      </div>
+    </section>
+
+    <section class="about-grid">
+      <h3>{copy.thanks.h}</h3>
+      <div class="prose">
+        <p set:html={copy.thanks.body} />
+      </div>
+    </section>
+  </div>
+</BaseLayout>
