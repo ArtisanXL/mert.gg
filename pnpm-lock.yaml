@@ -18,8 +18,8 @@ importers:
         specifier: 5.2.8
         version: 5.2.8
       '@fontsource/instrument-serif':
-        specifier: 5.2.8
-        version: 5.2.8
+        specifier: 6.0.0
+        version: 6.0.0
       '@fontsource/jetbrains-mono':
         specifier: 6.0.0
         version: 6.0.0
@@ -554,8 +554,8 @@ packages:
   '@fontsource/geist@6.0.0':
     resolution: {integrity: sha512-UEeTsTDYC2wiisdqgYh8pKF269Xzrm5uAa4P33j6bwLiT+Y0726/l8q+mFsofiMhX7dQTTctgcqqQawOkS1Wkw==}
 
-  '@fontsource/instrument-serif@5.2.8':
-    resolution: {integrity: sha512-s+bkz+syj2rO00Rmq9g0P+PwuLig33DR1xDR8pTWmovH1pUjwnncrFk++q9mmOex8fUQ7oW80gPpPDaw7V1MMw==}
+  '@fontsource/instrument-serif@6.0.0':
+    resolution: {integrity: sha512-pUP1DxGYTtO3t8fmo7wSJwQa5wXtvyG+As1nTWqtwGuIdvfowd2TKgqTMiL7Vo3lKHsPr8bHi2vGLiCGhDBhXw==}
 
   '@fontsource/jetbrains-mono@6.0.0':
     resolution: {integrity: sha512-S4DbTHiYD4Vt6i84EbC9TJPpk2WdanSxkNYrMvNhV0HW/mR3MWftWpsMNe2/7zwutbDrcsRuOfsl5ZSgnE/Olw==}
@@ -3381,7 +3381,7 @@ snapshots:
 
   '@fontsource/geist@6.0.0': {}
 
-  '@fontsource/instrument-serif@5.2.8': {}
+  '@fontsource/instrument-serif@6.0.0': {}
 
   '@fontsource/jetbrains-mono@6.0.0': {}
 
