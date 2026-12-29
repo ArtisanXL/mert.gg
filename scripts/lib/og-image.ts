@@ -14,41 +14,34 @@ import { SITE } from "../../src/consts.ts";
 
 const require = createRequire(import.meta.url);
 
-/** Lazy font cache — loaded once per build process, reused across posts.
- * Satori reads classic WOFF directly via opentype.js. Variable fonts have an
- * `fvar` table the bundled parser stumbles on, so the OG pipeline uses static
- * single-weight WOFFs (@fontsource/geist) rather than the variable build used
- * in the browser bundle. */
-let _fonts: { name: string; data: Uint8Array; weight: number; style: "normal" }[] | null =
-  null;
+/** Fontsource splits each font: `latin` has the basic letters, `latin-ext` the
+ * rest of the Turkish ones (ğ, ş, İ). Satori looks a letter up in the listed
+ * families in order, so each half gets a family name of its own. */
+const SANS = "Geist, Geist Ext";
+const MONO = "JetBrains Mono, JetBrains Mono Ext";
 
-async function loadFonts() {
-  if (_fonts) return _fonts;
-  const geist500Path = require.resolve(
-    "@fontsource/geist/files/geist-latin-500-normal.woff",
-  );
-  const geist600Path = require.resolve(
-    "@fontsource/geist/files/geist-latin-600-normal.woff",
-  );
-  const geist700Path = require.resolve(
-    "@fontsource/geist/files/geist-latin-700-normal.woff",
-  );
-  const monoPath = require.resolve(
-    "@fontsource/jetbrains-mono/files/jetbrains-mono-latin-600-normal.woff",
-  );
-  const [g5, g6, g7, monoWoff] = await Promise.all([
-    readFile(geist500Path),
-    readFile(geist600Path),
-    readFile(geist700Path),
-    readFile(monoPath),
-  ]);
-  _fonts = [
-    { name: "Geist", data: g5, weight: 500, style: "normal" },
-    { name: "Geist", data: g6, weight: 600, style: "normal" },
-    { name: "Geist", data: g7, weight: 700, style: "normal" },
-    { name: "JetBrains Mono", data: monoWoff, weight: 600, style: "normal" },
-  ];
-  return _fonts;
+/** The site itself uses the variable Geist; Satori draws only the default weight
+ * of a variable font, so the images use the static files. */
+const FONTS = [
+  ...[500, 600, 700].map((weight) => ({ name: "Geist", file: "geist", weight })),
+  { name: "JetBrains Mono", file: "jetbrains-mono", weight: 600 },
+].flatMap(({ name, file, weight }) => [
+  { name, weight, path: `@fontsource/${file}/files/${file}-latin-${weight}-normal.woff2` },
+  { name: `${name} Ext`, weight, path: `@fontsource/${file}/files/${file}-latin-ext-${weight}-normal.woff2` },
+]);
+
+/** Read once and reused for every post. */
+let _fonts: Promise<{ name: string; data: Uint8Array; weight: number; style: "normal" }[]> | undefined;
+
+function loadFonts() {
+  return (_fonts ??= Promise.all(
+    FONTS.map(async ({ name, weight, path }) => ({
+      name,
+      weight,
+      style: "normal" as const,
+      data: await readFile(require.resolve(path)),
+    })),
+  ));
 }
 
 const BRAND_ACCENT = SITE.themeColor; // #ff5c1f
@@ -89,7 +82,7 @@ function buildNode({ title, tags, locale }: OgRenderInput) {
         borderRadius: 999,
         border: `1px solid ${BORDER}`,
         background: "#141414",
-        fontFamily: "JetBrains Mono",
+        fontFamily: MONO,
         fontSize: 22,
         color: MUTED,
         marginRight: 12,
@@ -108,7 +101,7 @@ function buildNode({ title, tags, locale }: OgRenderInput) {
         height: "100%",
         background: BG,
         color: FG,
-        fontFamily: "Geist",
+        fontFamily: SANS,
         padding: "64px 72px",
         position: "relative",
       },
@@ -156,7 +149,7 @@ function buildNode({ title, tags, locale }: OgRenderInput) {
                           borderRadius: 12,
                           background: BRAND_ACCENT,
                           color: "#ffffff",
-                          fontFamily: "JetBrains Mono",
+                          fontFamily: MONO,
                           fontSize: 30,
                           fontWeight: 600,
                           marginRight: 18,
@@ -169,7 +162,7 @@ function buildNode({ title, tags, locale }: OgRenderInput) {
                       props: {
                         style: {
                           display: "flex",
-                          fontFamily: "JetBrains Mono",
+                          fontFamily: MONO,
                           fontSize: 26,
                           color: FG,
                         },
@@ -193,7 +186,7 @@ function buildNode({ title, tags, locale }: OgRenderInput) {
                     padding: "8px 16px",
                     borderRadius: 8,
                     border: `1px solid ${BORDER}`,
-                    fontFamily: "JetBrains Mono",
+                    fontFamily: MONO,
                     fontSize: 22,
                     color: MUTED,
                     letterSpacing: 2,
@@ -259,7 +252,7 @@ function buildNode({ title, tags, locale }: OgRenderInput) {
                           border: `2px solid ${BRAND_ACCENT}`,
                           background: "#2a1409",
                           color: BRAND_ACCENT,
-                          fontFamily: "JetBrains Mono",
+                          fontFamily: MONO,
                           fontWeight: 600,
                           fontSize: 18,
                           marginRight: 14,
