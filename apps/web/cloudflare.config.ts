@@ -8,6 +8,7 @@ export default defineConfig({
 			"global_fetch_strictly_public",
 		],
 		entrypoint: "@astrojs/cloudflare/entrypoints/server",
+		domains: ["mert.gg"],
 		observability: {
 			enabled: true,
 		},
