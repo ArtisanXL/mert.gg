@@ -4,7 +4,7 @@
   "type": "module",
   "version": "0.0.1",
   "engines": {
-    "node": ">=22.18.0"
+    "node": ">=22.19.0"
   },
   "scripts": {
     "dev": "astro dev",
@@ -15,7 +15,8 @@
     "db:migrate": "cf d1 migrations apply a1fba405-61dd-438a-a990-d78af7f5ff1d --local",
     "content:import": "node scripts/import-content.ts",
     "og": "node scripts/og-images.ts",
-    "deploy": "cf deploy"
+    "deploy": "cf deploy",
+    "go-live": "node scripts/go-live.ts"
   },
   "dependencies": {
     "@astrojs/cloudflare": "^15.0.0",

@@ -14,6 +14,8 @@ The Worker is configured in `cloudflare.config.ts` and driven with `cf`. There i
 
 `cf d1` commands act on the **live** database unless you pass `--local`. The scripts below are local unless they say `--remote`.
 
+`pnpm go-live` is run by the owner on their own computer, signed in with `cf auth login`. It writes to the live database and deploys; it asks first, never deletes a post and never moves the mert.gg address. `pnpm go-live --local` rehearses it.
+
 ## Content
 
 The site reads everything from D1. Edit the files in `content/`, then import them:

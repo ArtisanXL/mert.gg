@@ -18,5 +18,6 @@ pnpm dev
 | `pnpm content:import` | Load `content/` into the local D1 (`--remote` for the live one) |
 | `pnpm og` | Draw missing share images |
 | `pnpm run deploy` | Deploy the Worker |
+| `pnpm go-live` | First launch: fill the live D1, check it, deploy (`--local` rehearses) |
 
 How content is organised is in [AGENTS.md](./AGENTS.md).
