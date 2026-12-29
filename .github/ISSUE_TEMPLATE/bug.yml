@@ -1,0 +1,22 @@
+name: Bug or mistake / Hata bildirimi
+description: Something on mert.gg is broken or wrong. / mert.gg'de bozuk ya da yanlış bir şey var.
+labels: [bug, needs-triage]
+body:
+  - type: input
+    id: page
+    attributes:
+      label: Page address / Sayfa adresi
+      placeholder: https://mert.gg/tr/blog/...
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What did you see, and what did you expect? / Ne gördün, ne bekliyordun?
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: Browser and device / Tarayıcı ve cihaz
+      description: Only if it is about how the page looks or behaves. / Yalnızca görünüm ya da davranışla ilgiliyse.

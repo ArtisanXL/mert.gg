@@ -1,0 +1,10 @@
+name: Idea / Öneri
+description: Suggest a change before you write it. / Bir değişikliği yazmadan önce öner.
+labels: [enhancement, needs-triage]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you change, and why? / Neyi, neden değiştirirdin?
+    validations:
+      required: true
