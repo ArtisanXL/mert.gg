@@ -1,3 +1,7 @@
+# mert.gg
+
+One Astro app at the repo root. Older plans in `docs/superpowers/` describe it under `apps/web`, from before the workspace was dropped.
+
 ## Development
 
 When starting the dev server, use background mode:
@@ -34,6 +38,20 @@ pnpm og                # after adding a post: draws its share image into public/
 - `content/drafts/`: not imported.
 
 Pages are cached for five minutes, so a live content change takes about that long to show.
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs are tracked in this repo's GitHub Issues. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default triage labels, each named after its role. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
 
 ## Documentation
 
