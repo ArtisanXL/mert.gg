@@ -24,7 +24,7 @@
     "@astrojs/cloudflare": "^15.0.0",
     "@astrojs/rss": "^4.0.20",
     "@fontsource-variable/geist": "5.2.8",
-    "@fontsource/instrument-serif": "5.2.8",
+    "@fontsource/instrument-serif": "6.0.0",
     "@fontsource/jetbrains-mono": "6.0.0",
     "@tailwindcss/postcss": "^4.3.5",
     "astro": "^7.5.3",
