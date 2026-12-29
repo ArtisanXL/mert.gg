@@ -6,7 +6,8 @@ You can write in Turkish or English. *Türkçe yazabilirsin.*
 
 ## Before you start
 
-- **Typo or broken link:** open a pull request straight away.
+- **Mistake in a post or page:** posts aren't in this repository, so open an [issue](https://github.com/ArtisanXL/mert.gg/issues/new/choose) with the address and the correction.
+- **Typo or broken link in the code or menus:** open a pull request straight away.
 - **Bug:** open an [issue](https://github.com/ArtisanXL/mert.gg/issues/new/choose) with the address of the page and what you saw.
 - **Anything bigger:** open an issue first, so you don't spend time on something that doesn't fit.
 - **Security problem:** don't open an issue, follow [SECURITY.md](SECURITY.md).
@@ -28,7 +29,8 @@ You can write in Turkish or English. *Türkçe yazabilirsin.*
 
 ## Good to know
 
-- Text on the site comes from `content/` and `src/i18n/`. If you change a page in one language, check whether the other needs it too.
+- Menus and labels come from `src/i18n/`. If you change one language, check whether the other needs it too. Posts and page text come from the database, and `sample-content/` stands in for them on your computer.
+- If a page needs a new field, add it to `sample-content/pages/` in both languages: the types come from there.
 - Commands without `--remote` only touch your local database. You never need access to the live one.
 - Add a test when you change something in `src/lib/` or `scripts/lib/`.
 - Never edit a migration that is already on `main`, add a new one.
@@ -36,6 +38,6 @@ You can write in Turkish or English. *Türkçe yazabilirsin.*
 
 ## License of your contribution
 
-By contributing you agree that your code is shared under the [MIT License](LICENSE), and your changes to posts under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), like the rest of the project.
+By contributing you agree that your code is shared under the [MIT License](LICENSE), and corrections to posts under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), like the rest of the project.
 
 Everyone taking part is expected to follow the [Code of Conduct](CODE_OF_CONDUCT.md).

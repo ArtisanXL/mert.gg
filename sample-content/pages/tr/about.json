@@ -1,0 +1,21 @@
+{
+  "title": "Hakkımda",
+  "descriptionMeta": "Bu metin örnektir.",
+  "eyebrow": "/about",
+  "heading": "Hakkımda",
+  "introHtml": "Bu metin örnektir.",
+  "sections": [
+    {
+      "h": "Örnek bölüm",
+      "ps": [
+        "Bu metin örnektir.",
+        "Bu metin örnektir."
+      ]
+    }
+  ],
+  "contact": {
+    "h": "İletişim",
+    "bodyHtml": "<a class=\"link\" href=\"mailto:{email}\">{email}</a>",
+    "colophonHtml": "<a class=\"link\" href=\"/{lang}/colophon/\">Kolofon</a>"
+  }
+}

@@ -39,8 +39,8 @@ it("reports unknown tags and doubled translation keys", async () => {
   ]);
 });
 
-describe("the site's own content", async () => {
-  const content = await readContent(join(import.meta.dirname, "../../content"));
+describe("the sample content", async () => {
+  const content = await readContent(join(import.meta.dirname, "../../sample-content"));
 
   it("has no problems", () => expect(findProblems(content)).toEqual([]));
 

@@ -1,0 +1,32 @@
+{
+  "title": "Özgeçmiş",
+  "descriptionMeta": "Bu metin örnektir.",
+  "eyebrow": "/cv",
+  "heading": "Özgeçmiş",
+  "ledeHtml": "<a class=\"link\" href=\"/{lang}/about/\">Hakkımda</a>",
+  "education": {
+    "h": "Eğitim",
+    "items": [
+      {
+        "html": "Bu metin örnektir."
+      }
+    ]
+  },
+  "projects": {
+    "h": "Projeler",
+    "lede": "Bu metin örnektir.",
+    "items": [
+      {
+        "html": "Bu metin örnektir."
+      }
+    ]
+  },
+  "awards": {
+    "h": "Ödüller",
+    "items": [
+      {
+        "html": "Bu metin örnektir."
+      }
+    ]
+  }
+}

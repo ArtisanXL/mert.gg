@@ -1,0 +1,41 @@
+{
+  "title": "Kolofon",
+  "descriptionMeta": "Bu metin örnektir.",
+  "eyebrow": "/colophon",
+  "heading": "Kolofon",
+  "ledeHtml": "<a class=\"link\" href=\"mailto:{email}\">{email}</a>",
+  "code": {
+    "h": "Kod",
+    "items": [
+      "Bu metin örnektir."
+    ]
+  },
+  "hosting": {
+    "h": "Barındırma",
+    "items": [
+      "Bu metin örnektir."
+    ]
+  },
+  "typography": {
+    "h": "Yazı tipleri",
+    "items": [
+      "Bu metin örnektir."
+    ]
+  },
+  "seo": {
+    "h": "SEO",
+    "body": "Bu metin örnektir."
+  },
+  "writing": {
+    "h": "Yazılar",
+    "body": "Bu metin örnektir."
+  },
+  "source": {
+    "h": "Kaynak",
+    "bodyHtml": "<a class=\"link\" href=\"{sourceHref}\">Kaynak</a>"
+  },
+  "thanks": {
+    "h": "Teşekkürler",
+    "body": "Bu metin örnektir."
+  }
+}

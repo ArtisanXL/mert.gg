@@ -15,6 +15,7 @@
     "test": "vitest run",
     "db:migrate": "cf d1 migrations apply a1fba405-61dd-438a-a990-d78af7f5ff1d --local",
     "content:import": "node scripts/import-content.ts",
+    "content:export": "node scripts/export-content.ts",
     "og": "node scripts/og-images.ts",
     "deploy": "cf deploy",
     "go-live": "node scripts/go-live.ts"

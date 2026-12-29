@@ -7,13 +7,13 @@
 import { access, mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
-import { readContent } from "./lib/content.ts";
+import { contentDir, readContent } from "./lib/content.ts";
 import { renderOgPng } from "./lib/og-image.ts";
 
 const { values: options } = parseArgs({ options: { force: { type: "boolean", default: false } } });
 
 const root = join(import.meta.dirname, "..");
-const { posts, tags } = await readContent(join(root, "content"));
+const { posts, tags } = await readContent(await contentDir(root, { sample: false }));
 const labels = new Map(tags.map((tag) => [tag.slug, tag]));
 
 let drawn = 0;

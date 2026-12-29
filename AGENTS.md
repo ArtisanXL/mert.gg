@@ -22,20 +22,22 @@ The Worker is configured in `cloudflare.config.ts` and driven with `cf`. There i
 
 ## Content
 
-The site reads everything from D1. Edit the files in `content/`, then import them:
+The site reads everything from D1, and D1 is the source: posts and page text are not in git. `content/` is ignored; never commit it. Export, edit, then import:
 
 ```
 pnpm db:migrate        # once, and after adding a migration
+pnpm content:export --remote   # owner only: the live content into content/
 pnpm content:import    # after any change in content/
 pnpm og                # after adding a post: draws its share image into public/
 ```
 
-`content:import` updates existing rows, so it is safe to run again. `--prune` also deletes posts that no longer have a file, `--dry-run` only checks the files, `--remote` writes to the live database.
+`content:import` updates existing rows, so it is safe to run again. Without a `content/` folder it loads `sample-content/`, only locally. `--prune` also deletes posts that no longer have a file, so export right before using it with `--remote`; `--dry-run` only checks the files, `--remote` writes to the live database.
 
 - `content/posts/{tr,en}/<slug>.md`: posts. `translationKey` links the two languages.
 - `content/pages/{tr,en}/*.json`: text of the home, about, CV and colophon pages. Both languages need the same fields.
 - `content/topics.json`, `content/tags.json`: topics and tag labels. A post can only use tags listed here.
-- `content/drafts/`: not imported.
+- `content/drafts/`: not imported, so it exists only on that computer.
+- `sample-content/`: made-up text with the same files and every page field. `src/lib/store.ts` takes its types from it.
 
 Pages are cached for five minutes, so a live content change takes about that long to show.
 

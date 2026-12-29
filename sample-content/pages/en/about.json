@@ -1,0 +1,21 @@
+{
+  "title": "About",
+  "descriptionMeta": "This text is a sample.",
+  "eyebrow": "/about",
+  "heading": "About",
+  "introHtml": "This text is a sample.",
+  "sections": [
+    {
+      "h": "Sample section",
+      "ps": [
+        "This text is a sample.",
+        "This text is a sample."
+      ]
+    }
+  ],
+  "contact": {
+    "h": "Contact",
+    "bodyHtml": "<a class=\"link\" href=\"mailto:{email}\">{email}</a>",
+    "colophonHtml": "<a class=\"link\" href=\"/{lang}/colophon/\">Colophon</a>"
+  }
+}

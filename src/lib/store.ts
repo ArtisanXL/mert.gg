@@ -7,12 +7,12 @@ import type { Locale } from "~/i18n";
 import type { Post, Tag } from "~/lib/posts";
 import type { Topic } from "~/lib/topics";
 
-/** Shape of each page's copy, taken from the files the import script reads. */
+/** Shape of each page's copy, taken from the sample, which has every field. */
 interface PageCopy {
-  home: typeof import("../../content/pages/tr/home.json");
-  about: typeof import("../../content/pages/tr/about.json");
-  cv: typeof import("../../content/pages/tr/cv.json");
-  colophon: typeof import("../../content/pages/tr/colophon.json");
+  home: typeof import("../../sample-content/pages/tr/home.json");
+  about: typeof import("../../sample-content/pages/tr/about.json");
+  cv: typeof import("../../sample-content/pages/tr/cv.json");
+  colophon: typeof import("../../sample-content/pages/tr/colophon.json");
 }
 
 interface PostRow {

@@ -1,0 +1,17 @@
+[
+  {
+    "slug": "edge",
+    "tr": "Edge",
+    "en": "Edge"
+  },
+  {
+    "slug": "laravel",
+    "tr": "Laravel",
+    "en": "Laravel"
+  },
+  {
+    "slug": "performans",
+    "tr": "Performans",
+    "en": "Performance"
+  }
+]
