@@ -30,7 +30,7 @@ export const SITE = {
       .map((word) => word.charAt(0).toUpperCase())
       .join(""),
   },
-  sourceRepo: "https://github.com/ArtisanXL/astro-blog",
+  sourceRepo: "https://github.com/ArtisanXL/mert.gg",
   themeColor: "#ff5c1f",
   ogImage: "/og-default.png",
   social,
