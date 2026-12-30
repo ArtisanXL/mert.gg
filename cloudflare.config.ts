@@ -8,7 +8,12 @@ export default defineConfig({
 			"global_fetch_strictly_public",
 		],
 		entrypoint: "@astrojs/cloudflare/entrypoints/server",
+		// mert.gg is the only production address, so web.<subdomain>.workers.dev stays off.
 		domains: ["mert.gg"],
+		workersDev: false,
+		// Branch previews get a public workers.dev link. Each production version gets one too.
+		// Both use the D1 database and R2 bucket below, which are the live ones.
+		previewUrls: true,
 		observability: {
 			enabled: true,
 			// Groups repeated exceptions and 5xx responses on the Worker's Issues page.
