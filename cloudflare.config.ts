@@ -11,6 +11,8 @@ export default defineConfig({
 		domains: ["mert.gg"],
 		observability: {
 			enabled: true,
+			// Groups repeated exceptions and 5xx responses on the Worker's Issues page.
+			issues: { enabled: true },
 		},
 		env: {
 			DB: bindings.d1({
