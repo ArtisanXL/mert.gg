@@ -7,7 +7,7 @@ export default defineConfig({
 		compatibilityFlags: [
 			"global_fetch_strictly_public",
 		],
-		entrypoint: "@astrojs/cloudflare/entrypoints/server",
+		entrypoint: "./src/probe.ts",
 		// mert.gg is the only production address, so web.<subdomain>.workers.dev stays off.
 		domains: ["mert.gg"],
 		workersDev: false,
