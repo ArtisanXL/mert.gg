@@ -12,6 +12,8 @@ Posts and page text live in D1, not in this repository. To write or edit, the ow
 
 So there are two separate ways to update the site: importing content changes what it says, deploying changes how it works.
 
+Code changes go to `main` first. The site is deployed automatically from the `production` branch, so a change goes live when `main` is merged into `production`.
+
 ## Run it locally
 
 You need Node.js 22.19 or newer and [pnpm](https://pnpm.io). No Cloudflare account is needed: the local site uses a local database, filled with the short sample in `sample-content/`.
@@ -41,15 +43,17 @@ The site is then at `http://localhost:4321`. It shows "mert.gg" as the author. T
 | `pnpm content:export` | Write the local database to `content/` |
 | `pnpm og` | Draw the share images that are missing, into local storage |
 
-These work with the live site, and need `pnpm exec cf auth login` first. The last three also need `.env`: its values are built into the site, so deploy again after changing them.
+These work with the live site, and need `pnpm exec cf auth login` first. The last three also need `.env`.
 
 | Command | What it does |
 | :-- | :-- |
 | `pnpm content:export --remote` | Write the live posts and page text to `content/` (`--force` replaces what is there) |
 | `pnpm content:import --remote` | Load `content/` into the live database |
 | `pnpm og --remote` | Draw the share images that the live site is missing (`--force` redraws all of them) |
-| `pnpm run deploy` | Deploy the Worker |
+| `pnpm run deploy` | Deploy the Worker by hand, from this computer |
 | `pnpm go-live` | First launch on a new account: fill the live database, check it, deploy (`--local` rehearses) |
+
+The author's name and profile links are built into the site. `.env` is not in git, so the automatic deploy needs the same three values (`AUTHOR_NAME`, `AUTHOR_TWITTER`, `AUTHOR_LINKEDIN`) as build variables. Without them the site shows "mert.gg" as the author and leaves the two links out. After changing a value, deploy again.
 
 ## Write a post
 
