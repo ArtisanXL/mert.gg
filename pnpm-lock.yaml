@@ -15,8 +15,8 @@ importers:
         specifier: ^4.0.20
         version: 4.0.20
       '@fontsource-variable/geist':
-        specifier: 5.2.8
-        version: 5.2.8
+        specifier: 6.0.0
+        version: 6.0.0
       '@fontsource/instrument-serif':
         specifier: 6.0.0
         version: 6.0.0
@@ -548,8 +548,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@fontsource-variable/geist@5.2.8':
-    resolution: {integrity: sha512-cJ6m9e+8MQ5dCYJsLylfZrgBh6KkG4bOLckB35Tr9J/EqdkEM6QllH5PxqP1dhTvFup+HtMRPuz9xOjxXJggxw==}
+  '@fontsource-variable/geist@6.0.0':
+    resolution: {integrity: sha512-c4kbxQHB3wrKnYqGk1TiaSLDe6UifVRBAEGjAYRHBBqNdTQDjC2CMbC7YWqkvpXh04NjxXfNAV1/8SoQZ0gQQg==}
 
   '@fontsource/geist@6.0.0':
     resolution: {integrity: sha512-UEeTsTDYC2wiisdqgYh8pKF269Xzrm5uAa4P33j6bwLiT+Y0726/l8q+mFsofiMhX7dQTTctgcqqQawOkS1Wkw==}
@@ -3377,7 +3377,7 @@ snapshots:
   '@esbuild/win32-x64@0.28.2':
     optional: true
 
-  '@fontsource-variable/geist@5.2.8': {}
+  '@fontsource-variable/geist@6.0.0': {}
 
   '@fontsource/geist@6.0.0': {}
 
