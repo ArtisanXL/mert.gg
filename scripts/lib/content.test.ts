@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { createRenderer, findProblems, parsePost, readContent } from "./content.ts";
+import { findProblems, parsePost, readContent } from "./content.ts";
+import { createRenderer } from "../../src/lib/markdown.ts";
 import { chunk, toStatements } from "./statements.ts";
 
 const file = (frontmatter: string) => `---\n${frontmatter}\n---\n\nHello **there** world\n`;
