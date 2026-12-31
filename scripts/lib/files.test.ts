@@ -13,6 +13,7 @@ const row = {
   image: "/a.png",
   published_at: "2026-04-21T00:00:00.000Z",
   revised_at: "2026-04-22T10:30:00.000Z",
+  first_published_at: "2026-04-20T08:00:00.000Z",
   tags: '["edge","php"]',
   content_md: "---\n\nStarts with a line",
 };
@@ -31,6 +32,7 @@ it("writes a post that reads back the same", () => {
     image: row.image,
     publishedAt: row.published_at,
     revisedAt: row.revised_at,
+    firstPublishedAt: row.first_published_at,
     tags: ["edge", "php"],
     markdown: row.content_md,
     wordCount: 5,
@@ -40,7 +42,7 @@ it("writes a post that reads back the same", () => {
 it("leaves out what a post doesn't have", () => {
   const plain = {
     ...row, translation_key: null, status: "published", is_featured: 0, noindex: 0,
-    canonical_url: null, image: null, revised_at: null, tags: "[]", content_md: "Text",
+    canonical_url: null, image: null, revised_at: null, first_published_at: row.published_at, tags: "[]", content_md: "Text",
   };
   expect(toPostFile(plain)).toBe(
     `---\ntitle: "Say \\"hi\\": a test"\ndescription: "It's 100% # fine"\npubDate: 2026-04-21\n---\n\nText\n`,
