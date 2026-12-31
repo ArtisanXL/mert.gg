@@ -30,6 +30,12 @@ describe("reading the formatted text", () => {
     expect(await written('<video poster="/a.png" src="/a.mp4"><source src="/b.mp4"></video>')).toEqual(["/a.png"]);
   });
 
+  it("takes the description of a source from its picture, and that of a video from its label", async () => {
+    const descriptions = async (markdown: string) => (await read(markdown)).pictures.map(({ description }) => description);
+    expect(await descriptions('<picture><source srcset="/a.webp"><img src="/a.png" alt="A"></picture> ![B](/b.png)')).toEqual(["A", "A", "B"]);
+    expect(await descriptions('<video poster="/a.png" aria-label="A"></video> <video poster="/b.png"></video>')).toEqual(["A", null]);
+  });
+
   it("ignores comments, code, scripts and what attributes say", async () => {
     const html = '<a href="https://example.com/x">a</a><img src="/a.png">';
     for (const markdown of [

@@ -10,7 +10,7 @@ export interface Address {
   url: URL | null;
 }
 
-export const isOnSite = ({ url }: Address): boolean => url?.host === BRAND;
+export const isOnSite = ({ url }: Pick<Address, "url">): boolean => url?.host === BRAND;
 
 export interface ShownPicture extends Address {
   /** What readers get who can't see the picture. Null when there is none. */
@@ -35,10 +35,12 @@ const sourcesOf = ({ src, srcset = "", poster }: Record<string, string | undefin
 /**
  * The formatted text is read, not the Markdown, because every way to write a link or picture looks the same there:
  * code is escaped, and attributes are always in double quotes.
+ * A `source` has the description of the `img` that follows it.
  */
 export function readFormattedText(html: string, post: { locale: Locale; slug: string }): { links: Address[]; pictures: ShownPicture[] } {
   const links: Address[] = [];
   const pictures: ShownPicture[] = [];
+  let sources: ShownPicture[] = [];
   const toAddress = (written: string): Address => ({ written, url: URL.parse(written, SITE.url + getPostUrl(post)) });
   for (const [, , tag, text = ""] of html.matchAll(PARTS)) {
     if (!tag) continue;
@@ -47,8 +49,14 @@ export function readFormattedText(html: string, post: { locale: Locale; slug: st
       if (attributes.href !== undefined) links.push(toAddress(attributes.href));
       continue;
     }
-    const description = attributes.alt?.trim() || null;
-    pictures.push(...sourcesOf(attributes, tag).map((source) => ({ ...toAddress(source), description })));
+    const description = (attributes.alt ?? attributes["aria-label"])?.trim() || null;
+    const shown = sourcesOf(attributes, tag).map((source) => ({ ...toAddress(source), description }));
+    pictures.push(...shown);
+    if (tag === "source") sources.push(...shown);
+    if (tag === "img") {
+      for (const source of sources) source.description = description;
+      sources = [];
+    }
   }
   return { links, pictures };
 }

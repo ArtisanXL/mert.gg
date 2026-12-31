@@ -10,7 +10,8 @@ export interface Counterpart {
   status: Status;
 }
 
-const toText = (address: Address) => {
+/** An address as the owner sees it: a path on the site, a whole address elsewhere. */
+export const toText = (address: Address) => {
   const { written, url } = address;
   if (!url) return written;
   return isOnSite(address) ? url.pathname + url.search : url.href;

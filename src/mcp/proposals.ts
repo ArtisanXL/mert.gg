@@ -6,6 +6,7 @@
 import { createTwoFilesPatch, OMIT_HEADERS } from "diff";
 import { type Locale, LOCALES } from "~/i18n";
 import { FEATURED_ON_HOME } from "~/lib/posts";
+import type { Rendered } from "~/lib/markdown";
 import { missingPictures, picturesInPage } from "~/lib/picture-use";
 import type { Pictures } from "~/lib/pictures";
 import {
@@ -19,7 +20,9 @@ import {
 } from "~/lib/save-topic";
 import { publishedIn } from "./content.ts";
 import { type AppliedDeletion, createDeleting, type Deletion, type DeletionTarget, type TopicReturn } from "./deleting.ts";
+import type { FetchElsewhere } from "./fetch-picture.ts";
 import { addressOf, findPost, type PostAddress, toPostChange, type WantedChange } from "./post-changes.ts";
+import { checkBeforePublishing } from "./publish-checks.ts";
 import { type Counterpart, whatReadersGet } from "./what-readers-get.ts";
 
 const LASTS_MINUTES = 60;
@@ -100,7 +103,12 @@ function fieldDifference(before: PostState, after: PostState): Record<string, un
   return difference;
 }
 
-export function createProposals(db: D1Database, loadSaver: () => Promise<PostSaver>, pictures: Pictures, now = () => new Date()) {
+export function createProposals(
+  db: D1Database,
+  loadSaver: () => Promise<PostSaver>,
+  { pictures, fetchElsewhere }: { pictures: Pictures; fetchElsewhere: FetchElsewhere },
+  now = () => new Date(),
+) {
   const deleting = createDeleting(db, loadSaver, pictures);
 
   async function store(change: Stored): Promise<{ proposal: string; expires: string }> {
@@ -182,6 +190,14 @@ export function createProposals(db: D1Database, loadSaver: () => Promise<PostSav
     return comesOn.length + dropsOff.length > 0 ? { featuredOnHomePage: { comesOn, dropsOff } } : {};
   }
 
+  /** Everything that would go out, and what looks wrong with it. */
+  async function beforePublishing(post: PostState, rendered: Rendered, counterpart: Counterpart | null) {
+    return {
+      readersGet: await whatReadersGet(db, post, rendered, counterpart),
+      checks: await checkBeforePublishing(db, [{ post, html: rendered.html, counterpart }], fetchElsewhere),
+    };
+  }
+
   async function proposePost(proposed: Extract<Stored, { kind: "post" }>) {
     const { post, change, revised, counterpart, isReturn } = proposed;
     const plan = await (await loadSaver()).planChange(post, change, { revised, isReturn });
@@ -217,7 +233,7 @@ export function createProposals(db: D1Database, loadSaver: () => Promise<PostSav
       shareImage: drawAgain ? "is drawn again" : "stays",
       ...gone(plan.missingPictures),
       ...(await homePage(post.id, before, after)),
-      ...(publishes ? { readersGet: await whatReadersGet(db, after, rendered, linked) } : {}),
+      ...(publishes ? await beforePublishing(after, rendered, linked) : {}),
       ...(publishes && before.firstPublishedAt
         ? { sinceLastPublished: await sinceLastPublished(post.id, after, linked?.address ?? null) }
         : {}),

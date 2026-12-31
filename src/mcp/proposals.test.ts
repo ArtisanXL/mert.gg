@@ -35,7 +35,7 @@ beforeEach(async () => {
   saver = createPostSaver({ db, images: { put, delete: remove }, render: async (markdown) => ({ html: `<p>${markdown}</p>`, rawHtml: [] }), draw, clearPages, now });
   stored = fakeBucket();
   pictures = createPictures({ db, bucket: stored.bucket, images: fakeImages({ width: 10, height: 10 }).images });
-  proposals = createProposals(db, async () => saver, pictures, now);
+  proposals = createProposals(db, async () => saver, { pictures, fetchElsewhere: async () => new Response() }, now);
   deleting = createDeleting(db, async () => saver, pictures);
 });
 
@@ -146,6 +146,7 @@ describe("a proposal", () => {
     expect(await post("sample-draft", { status: "published", counterpart: "yalniz" })).toMatchObject({
       difference: { counterpart: { from: null, to: "tr/yalniz" } },
       readersGet: { counterpart: { address: "tr/yalniz", status: "published" } },
+      checks: { warnings: [{ post: "en/sample-draft", problem: expect.stringContaining("no tags") }], notChecked: [] },
     });
   });
 
