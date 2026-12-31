@@ -86,19 +86,6 @@ export function toStatements({ posts, tags, topics, pages }: Content): Statement
   ];
 }
 
-/** Statements that remove what is in D1 but no longer in the files. */
-export function pruneStatements({ posts, tags, topics, pages }: Content): Statement[] {
-  const names = (items: Array<{ locale: string; slug: string }>) =>
-    items.map(({ locale, slug }) => `${locale}/${slug}`);
-  const missing = "NOT IN (SELECT value FROM json_each(?1))";
-  return [
-    statement(`DELETE FROM posts WHERE locale || '/' || slug ${missing}`, names(posts)),
-    statement(`DELETE FROM pages WHERE locale || '/' || slug ${missing}`, names(pages)),
-    statement(`DELETE FROM topics WHERE slug ${missing}`, topics.map((t) => t.slug)),
-    statement(`DELETE FROM tags WHERE slug ${missing}`, tags.map((t) => t.slug)),
-  ];
-}
-
 /** Groups statements so that each group fits on one command line. */
 export function chunk(statements: Statement[], maxBytes = 90_000): Statement[][] {
   let current: Statement[] = [];

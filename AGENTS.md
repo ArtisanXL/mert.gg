@@ -18,26 +18,26 @@ The Worker is configured in `cloudflare.config.ts` and driven with `cf`. There i
 
 `cf d1` and `cf r2` commands act on the **live** database unless you pass `--local`. The scripts below are local unless they say `--remote`.
 
-`pnpm go-live` is run by the owner on their own computer, signed in with `cf auth login`. It writes to the live database and deploys; it asks first, never deletes a post and never moves the mert.gg address. `pnpm go-live --local` rehearses it.
-
-The site is deployed automatically from the `production` branch. Open pull requests against `main`; merging `main` into `production` is a release, so leave it to the owner.
+The site is deployed automatically from the `production` branch. Open pull requests against `main`; merging `main` into `production` is a release, so leave it to the owner. A new migration has to be on the live database before that.
 
 ## The author's name
 
-The name and profile links of the author must not be in git, not even in a commit message or a picture. They come from `.env` (see `.env.example`), or from build variables where there is no `.env`, and the build writes them into the Worker. `pnpm run deploy` and `pnpm og --remote` stop when they are missing; don't call `cf deploy` directly.
+The name and profile links of the author must not be in git, not even in a commit message or a picture. They come from `.env` (see `.env.example`), or from build variables where there is no `.env`, and the build writes them into the Worker. `pnpm run deploy` stops when they are missing; don't call `cf deploy` directly.
 
 ## Content
 
-The site reads everything from D1, and D1 is the source: posts and page text are not in git. Share images are in the R2 bucket `mert-gg-images` under the same path as their address, and not in git either. `content/` is ignored; never commit it. Export, edit, then import:
+The site reads everything from D1, and D1 is the source: posts and page text are not in git. Share images are in the R2 bucket `mert-gg-images` under the same path as their address, and not in git either. `content/` is ignored; never commit it.
+
+The live content changes only through the MCP server in `src/mcp/`: Claude writes drafts and proposes changes, the owner approves them. No script writes to the live database. The scripts fill the local one, and make a backup:
 
 ```
 pnpm db:migrate        # once, and after adding a migration
-pnpm content:export --remote   # owner only: the live content into content/
-pnpm content:import    # after any change in content/
-pnpm og                # after adding a post: draws its share image into local R2
+pnpm content:import    # content/ or the sample, into the local database
+pnpm og                # draws missing share images into local R2
+pnpm content:export --remote   # owner only: a backup of the live content in content/
 ```
 
-`content:import` updates existing rows, so it is safe to run again. Without a `content/` folder it loads `sample-content/`, only locally. `--prune` also deletes posts that no longer have a file, so export right before using it with `--remote`; `--dry-run` only checks the files, `--remote` writes to the live database.
+`content:import` updates existing rows, so it is safe to run again. Without a `content/` folder it loads `sample-content/`. `--dry-run` only checks the files.
 
 - `content/posts/{tr,en}/<slug>.md`: posts. `translationKey` links the two languages.
 - `content/pages/{tr,en}/*.json`: text of the home, about, CV and colophon pages. Both languages need the same fields.
@@ -45,11 +45,13 @@ pnpm og                # after adding a post: draws its share image into local R
 - `content/drafts/`: not imported, so it exists only on that computer.
 - `sample-content/`: made-up text with the same files and every page field. `src/lib/store.ts` takes its types from it.
 
+The MCP server accepts a page only with the fields of `sample-content/`. A new field can be filled in on the live site only after its release, so the page has to work without it until then.
+
 In the Worker, save posts only through `src/lib/save-post.ts`. It keeps the previous copy, refuses a save based on an old revision, and holds the rules for dates and addresses. Tags, pages and topics have `save-tag.ts`, `save-page.ts` and `save-topic.ts` next to it.
 
 The site shows drafts to any request on the MCP hostname, so `src/mcp/index.ts` hands it one only after the sign-in check and marks the answer as not to be cached.
 
-Pages are cached for five minutes, so a live content change takes about that long to show.
+Pages are cached for five minutes. A change through the MCP server clears that cache, so it shows at once.
 
 ## Agent skills
 
