@@ -49,7 +49,7 @@ export function readFormattedText(html: string, post: { locale: Locale; slug: st
       if (attributes.href !== undefined) links.push(toAddress(attributes.href));
       continue;
     }
-    const description = attributes.alt?.trim() || null;
+    const description = (attributes.alt ?? attributes["aria-label"])?.trim() || null;
     const shown = sourcesOf(attributes, tag).map((source) => ({ ...toAddress(source), description }));
     pictures.push(...shown);
     if (tag === "source") sources.push(...shown);

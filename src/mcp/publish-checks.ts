@@ -1,4 +1,5 @@
 /** Looks for what is wrong with posts before they are published. It only tells: the owner decides. */
+import { LOCALES } from "~/i18n";
 import { type Address, isOnSite, readFormattedText } from "~/lib/formatted-text";
 import { isPicturePath } from "~/lib/pictures";
 import { getPostUrl } from "~/lib/posts";
@@ -16,6 +17,11 @@ const TIMEOUT = { each: 5_000, all: 10_000 };
 
 const IGNORED = ["mailto:", "data:"];
 const GONE = [404, 410];
+
+/** The lists that are always there, in every language. */
+const LISTS = ["blog", "topics", "tags"];
+
+const ENTRY = new RegExp(`^/(${LOCALES.join("|")})/(${LISTS.join("|")})/[^/]+/$`);
 
 /** A post as it would be after the proposal. */
 export interface PostToCheck {
@@ -50,16 +56,17 @@ async function readSite(db: D1Database, posts: PostState[]): Promise<(url: URL) 
   ]);
   const isThere = new Set([
     "/",
+    ...LOCALES.flatMap((locale) => LISTS.map((list) => `/${locale}/${list}/`)),
     ...stored!.results.filter(({ status }) => status === "published").map(({ address }) => address),
     ...[...tagPages!.results, ...others!.results].map(({ address }) => address),
     ...posts.flatMap((post) => [getPostUrl(post), ...post.tags.map((tag) => `/${post.locale}/tags/${tag}/`)]),
   ]);
-  const inDatabase = new Set(stored!.results.map(({ address }) => address));
+  const allPosts = new Set(stored!.results.map(({ address }) => address));
   return ({ pathname }) => {
     const address = normalize(pathname);
     if (isThere.has(address)) return undefined;
-    if (inDatabase.has(address)) return { problem: "This leads to a draft, which readers can't see." };
-    if (isPicturePath(address) || /^\/(tr|en)\/(blog|topics|tags)\/[^/]+\/$/.test(address)) {
+    if (allPosts.has(address)) return { problem: "This leads to a draft, which readers can't see." };
+    if (isPicturePath(address) || ENTRY.test(address)) {
       return { problem: "This leads to nothing on the site." };
     }
     return { reason: "Only posts, topics, tags, pages and pictures of the site are looked up." };
@@ -67,7 +74,7 @@ async function readSite(db: D1Database, posts: PostState[]): Promise<(url: URL) 
 }
 
 /** Follows a link to where it ends. Every step is looked at first, so that nothing is sent to a hidden hostname or to the site itself. */
-async function follow(first: URL, onSite: (url: URL) => Finding, fetchElsewhere: FetchElsewhere, all: AbortSignal): Promise<Finding> {
+async function follow(first: URL, onSite: (url: URL) => Finding, fetchElsewhere: FetchElsewhere, timeForAll: AbortSignal): Promise<Finding> {
   let signal: AbortSignal | undefined;
   let url = first;
   for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
@@ -77,8 +84,8 @@ async function follow(first: URL, onSite: (url: URL) => Finding, fetchElsewhere:
     if (!["https:", "http:"].includes(url.protocol)) return { reason: `Links with ${url.protocol} can't be checked.` };
     if (isOnSite({ url })) return onSite(url);
     if (url.username || url.password) return { reason: "The address has a name or password in it." };
-    if (all.aborted) return { reason: "There was no time left to check it." };
-    signal ??= AbortSignal.any([all, AbortSignal.timeout(TIMEOUT.each)]);
+    if (timeForAll.aborted) return { reason: "There was no time left to check it." };
+    signal ??= AbortSignal.any([timeForAll, AbortSignal.timeout(TIMEOUT.each)]);
     let response: Response;
     try {
       response = await fetchElsewhere(url.href, { redirect: "manual", signal });
@@ -102,10 +109,10 @@ const withoutHash = (url: URL) => url.href.replace(/#.*$/, "");
 async function followAll(links: Address[], onSite: (url: URL) => Finding, fetchElsewhere: FetchElsewhere): Promise<Map<string, Finding>> {
   const findings = new Map<string, Finding>();
   const waiting = [...new Set(links.flatMap(({ url }) => (url ? [withoutHash(url)] : [])))];
-  const all = AbortSignal.timeout(TIMEOUT.all);
+  const timeForAll = AbortSignal.timeout(TIMEOUT.all);
   const work = async () => {
     for (let next = waiting.shift(); next !== undefined; next = waiting.shift()) {
-      findings.set(next, await follow(new URL(next), onSite, fetchElsewhere, all));
+      findings.set(next, await follow(new URL(next), onSite, fetchElsewhere, timeForAll));
     }
   };
   await Promise.all(Array.from({ length: AT_A_TIME }, work));

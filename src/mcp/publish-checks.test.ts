@@ -57,7 +57,7 @@ describe("links to the site", () => {
     const topic = await db.prepare("SELECT slug FROM topics").first("slug");
     expect(await checkText(
       "[a](/en/blog/sample-post/) [b](https://mert.gg/tr/blog/ornek-yazi?x=1#part) [c](../sample-post/)",
-      `[a](/en/topics/${topic}/) [b](/tr/tags/edge/) [c](/) [d](/en/) [e](/tr/about/) [f](/en/cv)`,
+      `[a](/en/topics/${topic}/) [b](/tr/tags/edge/) [c](/) [d](/en/) [e](/tr/about/) [f](/en/cv) [g](/en/blog/) [h](/tr/tags)`,
       "![A](/pictures/a.webp) [a](/pictures/a.webp)",
     )).toEqual(NOTHING);
     expect(requests).toEqual([]);
