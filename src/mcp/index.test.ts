@@ -4,7 +4,9 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { handleMcp, type McpServices } from "./index.ts";
 import { createRenderer } from "~/lib/markdown";
 import { createPostSaver } from "~/lib/save-post";
+import { createPictures } from "~/lib/pictures";
 import { sampleDatabase } from "~/lib/test-database";
+import { chunk, fakeBucket, fakeImages, FILES, frame, header, joined, webp } from "~/lib/test-pictures";
 
 const access = { teamDomain: "team.cloudflareaccess.com", audience: "mcp-application" };
 const team = await generateKeyPair("RS256");
@@ -29,6 +31,10 @@ async function sampleServices(render = async (markdown: string) => `<p>${markdow
   const db = await sampleDatabase();
   return {
     db,
+    pictures: createPictures({ db, bucket: fakeBucket().bucket, images: fakeImages({ width: 1, height: 1 }).images }),
+    fetchElsewhere: async () => {
+      throw new Error("No test reaches the network.");
+    },
     loadSaver: async () => createPostSaver({
       db,
       images: { put: vi.fn() },
@@ -121,9 +127,9 @@ async function use(name: string, input: Record<string, unknown> = {}) {
 }
 
 describe("tools", () => {
-  it("say which of them only read, and that only applying a proposal needs a yes", async () => {
+  it("say which of them only read, which need a yes, and which reach other sites", async () => {
     const { tools } = await client.listTools();
-    const names = (keep: (hints: { readOnlyHint?: boolean; destructiveHint?: boolean }) => unknown) =>
+    const names = (keep: (hints: { readOnlyHint?: boolean; destructiveHint?: boolean; openWorldHint?: boolean }) => unknown) =>
       tools.filter(({ annotations }) => keep(annotations!)).map(({ name }) => name).sort();
     expect(names(({ readOnlyHint }) => readOnlyHint)).toEqual([
       "get_page", "get_post", "list_pages", "list_posts", "list_previous_copies", "list_tags", "list_topics", "search_posts", "suggest_links",
@@ -132,7 +138,8 @@ describe("tools", () => {
       "add_tag", "create_draft", "edit_draft", "propose_new_topic", "propose_page_change", "propose_post_change", "propose_refresh", "propose_return", "propose_tag_names",
       "propose_topic_change", "propose_topic_order",
     ]);
-    expect(names(({ readOnlyHint, destructiveHint }) => !readOnlyHint && destructiveHint !== false)).toEqual(["apply_proposal"]);
+    expect(names(({ readOnlyHint, destructiveHint }) => !readOnlyHint && destructiveHint !== false)).toEqual(["apply_proposal", "fetch_picture"]);
+    expect(names(({ openWorldHint }) => openWorldHint !== false)).toEqual(["fetch_picture"]);
   });
 
   it("list posts, drafts included", async () => {
@@ -572,5 +579,237 @@ describe("preview", () => {
     }
     expect((await open("/preview/en/sample-draft/", { headers, method: "POST" })).status).toBe(404);
     expect(services.site).not.toHaveBeenCalled();
+  });
+});
+
+describe("putting a picture on the site from an address", () => {
+  const PHOTO = "https://example.com/holiday/My%20photo.jpg?size=big";
+  const PREVIEW = "https://1a2b3c4d-web.someone.workers.dev/a.jpg";
+  let elsewhere: Record<string, () => Response>;
+  let requests: Request[];
+  let converter: ReturnType<typeof fakeImages>;
+  let stored: ReturnType<typeof fakeBucket>;
+
+  beforeEach(async () => {
+    services = await sampleServices();
+    converter = fakeImages({ width: 4000, height: 3000 });
+    stored = fakeBucket();
+    elsewhere = { [PHOTO]: () => new Response(FILES.JPEG) };
+    requests = [];
+    services.pictures = createPictures({ db: services.db, bucket: stored.bucket, images: converter.images });
+    services.fetchElsewhere = async (address, init) => {
+      const request = new Request(address, init);
+      requests.push(request);
+      const answer = elsewhere[request.url];
+      if (!answer) throw new TypeError("Network connection lost.");
+      return answer();
+    };
+  });
+
+  const fetchPicture = (address = PHOTO) => use("fetch_picture", { address });
+  const redirect = (to: string) => () => new Response("Moved", { status: 302, headers: { Location: to } });
+  const rows = async () => (await services.db.prepare("SELECT * FROM pictures").all()).results;
+  const expectRefused = async (reason: string, address?: string) => {
+    expect(await fetchPicture(address), address).toMatchObject({ isError: true, value: expect.stringContaining(reason) });
+    expect([stored.files.size, await rows()], address).toEqual([0, []]);
+  };
+
+  it("answers with the address, width and height, and records where it came from", async () => {
+    const { value } = await fetchPicture();
+    expect(value).toEqual({ address: expect.stringMatching(/^\/pictures\/[0-9a-f-]{36}\.webp$/), width: 1600, height: 1200 });
+    expect(await rows()).toEqual([
+      { ...value, file_name: "My photo.jpg", upload_link: null, created_at: expect.stringMatching(/^\d{4}-.*Z$/) },
+    ]);
+    expect((await fetchPicture()).value.address).not.toBe(value.address);
+  });
+
+  it("shows it on the site, where browsers keep it for a day and Cloudflare for a week", async () => {
+    const { address } = (await fetchPicture()).value;
+    const response = await services.pictures.serve(new Request(`https://mert.gg${address}`));
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Content-Type")).toBe("image/webp");
+    expect(response.headers.get("Cache-Control")).toBe("public, max-age=86400");
+    expect(response.headers.get("Cloudflare-CDN-Cache-Control")).toBe("public, max-age=604800");
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual([...stored.files.values()][0]);
+  });
+
+  it("shows it in the preview of a draft, behind the sign-in, and keeps it out of the cache there", async () => {
+    const { address } = (await fetchPicture()).value;
+    const url = `https://mcp.mert.gg${address}`;
+    expect((await send(new Request(url))).status).toBe(403);
+    const headers = { "Cf-Access-Jwt-Assertion": await identity(), "Sec-Fetch-Site": "same-origin" };
+    const response = await send(new Request(url, { headers }));
+    expect([response.status, response.headers.get("Content-Type")]).toEqual([200, "image/webp"]);
+    for (const answer of [response, await services.pictures.serve(new Request(`https://branch-web.someone.workers.dev${address}`))]) {
+      expect(answer.headers.get("Cache-Control")).toBe("no-store");
+      expect(answer.headers.get("Cloudflare-CDN-Cache-Control")).toBe("no-store");
+    }
+  });
+
+  it("never lets anyone keep that a picture is not there", async () => {
+    for (const path of ["/pictures/00000000-0000-0000-0000-000000000000.webp", "/pictures/", "/pictures/../en/blog/sample-post/og.png"]) {
+      const response = await services.pictures.serve(new Request(`https://mert.gg${path}`));
+      expect([response.status, response.headers.get("Cache-Control"), response.headers.get("Cloudflare-CDN-Cache-Control")], path)
+        .toEqual([404, "no-store", "no-store"]);
+    }
+  });
+
+  it("follows three redirects, also to a path, and no more", async () => {
+    elsewhere["https://a.example/1"] = redirect("/2");
+    elsewhere["https://a.example/2"] = redirect("https://b.example/3");
+    elsewhere["https://b.example/3"] = redirect(PHOTO);
+    expect((await fetchPicture("https://a.example/1")).value).toMatchObject({ width: 1600 });
+    expect(requests.map(({ redirect }) => redirect)).toEqual(["manual", "manual", "manual", "manual"]);
+    stored.files.clear();
+    await services.db.prepare("DELETE FROM pictures").all();
+    elsewhere["https://a.example/0"] = redirect("/1");
+    await expectRefused("more than three redirects", "https://a.example/0");
+  });
+
+  it("sends nothing to addresses it must not open", async () => {
+    const refused = {
+      "http://example.com/a.jpg": "https",
+      "ftp://example.com/a.jpg": "https",
+      "not an address": "not a whole address",
+      "/pictures/a.webp": "not a whole address",
+      "https://owner:secret@example.com/a.jpg": "name or password",
+      "https://mcp.mert.gg/a.jpg": "not open to readers",
+      "https://MCP.mert.gg.:8443/a.jpg": "not open to readers",
+      [PREVIEW]: "not open to readers",
+      "https://web.someone.workers.dev/a.jpg": "not open to readers",
+    };
+    for (const [address, reason] of Object.entries(refused)) await expectRefused(reason, address);
+    expect(requests).toEqual([]);
+    for (const [address, reason] of Object.entries(refused)) {
+      if (!address.includes("://")) continue;
+      elsewhere["https://a.example/"] = redirect(address);
+      await expectRefused(reason, "https://a.example/");
+    }
+    expect(new Set(requests.map(({ url }) => url))).toEqual(new Set(["https://a.example/"]));
+  });
+
+  it("opens other sites that only look like ours", async () => {
+    for (const address of ["https://someone-website.other.workers.dev/a.jpg", "https://mcp.mert.gg.example.com/a.jpg"]) {
+      elsewhere[address] = elsewhere[PHOTO]!;
+      expect((await fetchPicture(address)).isError, address).toBeFalsy();
+    }
+  });
+
+  it("says when the other site gives no picture", async () => {
+    await expectRefused("did not answer", "https://example.com/silent");
+    elsewhere[PHOTO] = () => new Response("Gone", { status: 404 });
+    await expectRefused("answered with 404");
+    elsewhere[PHOTO] = () => new Response("<!doctype html><p>Sign in</p>", { headers: { "Content-Type": "image/jpeg" } });
+    await expectRefused("not a picture");
+    elsewhere[PHOTO] = () => new Response(null);
+    await expectRefused("not a picture");
+    elsewhere[PHOTO] = () => new Response(new ReadableStream({ pull: (body) => body.error(new Error("cut")) }));
+    await expectRefused("stopped");
+  });
+
+  it("stops reading above 20 MB, whatever the other site says the size is", async () => {
+    let sent = 0;
+    let cancelled = false;
+    const endless = () => new ReadableStream({
+      pull: (body) => {
+        body.enqueue(new Uint8Array(1_000_000));
+        sent += 1;
+      },
+      cancel: () => {
+        cancelled = true;
+      },
+    });
+    elsewhere[PHOTO] = () => new Response(endless(), { headers: { "Content-Length": "5" } });
+    await expectRefused("20 MB");
+    expect(sent).toBeLessThan(25);
+    expect(cancelled).toBe(true);
+  });
+
+  it("goes by the picture itself, not by its name or header", async () => {
+    for (const [type, file] of Object.entries(FILES)) {
+      elsewhere[PHOTO] = () => new Response(file, { headers: { "Content-Type": "text/html" } });
+      expect((await fetchPicture()).isError, type).toBeFalsy();
+    }
+  });
+
+  it("refuses SVG and AVIF by name", async () => {
+    const files = {
+      SVG: ["<svg xmlns='http://www.w3.org/2000/svg'/>", "\ufeff<?xml version='1.0'?>\n<!-- x --><svg >", "<!DOCTYPE svg PUBLIC 'x'><svg\n/>"],
+      AVIF: [joined([0, 0, 0, 20], "ftypavif", [0, 0, 0, 0], "mif1"), joined([0, 0, 0, 24], "ftypmif1", [0, 0, 0, 0], "miafavif")],
+    };
+    for (const [type, examples] of Object.entries(files)) {
+      for (const file of examples) {
+        elsewhere[PHOTO] = () => new Response(file, { headers: { "Content-Type": "image/png" } });
+        await expectRefused(type);
+      }
+    }
+    expect(converter.state.conversions).toBe(0);
+  });
+
+  it("refuses pictures over Cloudflare's limits before it uses a transformation", async () => {
+    for (const source of [{ width: 12_001, height: 10 }, { width: 10, height: 12_001 }, { width: 10_001, height: 10_000 }]) {
+      converter.state.source = source;
+      await expectRefused("too large for Cloudflare");
+    }
+    expect(converter.state.conversions).toBe(0);
+    converter.state.source = { width: 10_000, height: 10_000 };
+    converter.state.outputError = 9413;
+    await expectRefused("too large for Cloudflare");
+  });
+
+  it("says when the picture is broken, and when the free transformations are used up", async () => {
+    converter.state.outputError = 9422;
+    await expectRefused("free transformations of this month are used up");
+    converter.state.outputError = undefined;
+    converter.state.infoError = 9412;
+    await expectRefused("could not read");
+  });
+
+  it("stores a still WebP without metadata, and with its colour profile", async () => {
+    await fetchPicture();
+    expect([...stored.files.values()]).toEqual([webp(header(0x20), chunk("ICCP", joined("colours")), frame(1600, 1200))]);
+  });
+
+  it("never makes a picture larger than it was", async () => {
+    converter.state.source = { width: 640, height: 480 };
+    expect((await fetchPicture()).value).toMatchObject({ width: 640, height: 480 });
+  });
+
+  it("takes a picture that was turned upright", async () => {
+    converter.state.source = { width: 1200, height: 900 };
+    converter.state.result = webp(frame(900, 1200));
+    expect((await fetchPicture()).value).toMatchObject({ width: 900, height: 1200 });
+  });
+
+  it("refuses any other result of the conversion", async () => {
+    const results = {
+      "the original": FILES.JPEG,
+      animated: webp(header(0x02), chunk("ANIM", new Uint8Array(6)), chunk("ANMF", new Uint8Array(16))),
+      "animated by its header only": webp(header(0x02), frame(10, 10)),
+      "too wide": webp(frame(1601, 100)),
+      "larger than it was": webp(frame(1600, 3001)),
+      "without a picture": webp(header(0)),
+      "cut off": webp(frame(10, 10)).slice(0, -4),
+    };
+    for (const [name, result] of Object.entries(results)) {
+      converter.state.source = { width: 2000, height: 3000 };
+      converter.state.result = result;
+      expect(await fetchPicture(), name).toMatchObject({ isError: true, value: expect.stringContaining("not a still WebP") });
+      expect([stored.files.size, await rows()], name).toEqual([0, []]);
+    }
+  });
+
+  it("leaves no file that is in no list when storing fails", async () => {
+    const { put } = stored.bucket;
+    stored.bucket.put = (async (...file: Parameters<typeof put>) => {
+      await put(...file);
+      throw new Error("R2 is away");
+    }) as typeof put;
+    expect((await client.callTool({ name: "fetch_picture", arguments: { address: PHOTO } })).isError).toBe(true);
+    expect([stored.files.size, await rows()]).toEqual([0, []]);
+  });
+
+  it("tells Claude to use only addresses that the owner gave", () => {
+    expect(client.getInstructions()).toMatch(/fetch_picture.*an address that the owner gave/);
   });
 });

@@ -26,7 +26,7 @@ The name and profile links of the author must not be in git, not even in a commi
 
 ## Content
 
-The site reads everything from D1, and D1 is the source: posts and page text are not in git. Share images are in the R2 bucket `mert-gg-images` under the same path as their address, and not in git either. `content/` is ignored; never commit it.
+The site reads everything from D1, and D1 is the source: posts and page text are not in git. Share images are in the R2 bucket `mert-gg-images` under the same path as their address, and not in git either. Pictures that posts use are in the same bucket under `pictures/`, each with a row in D1. `content/` is ignored; never commit it.
 
 The live content changes only through the MCP server in `src/mcp/`: Claude writes drafts and proposes changes, the owner approves them. No script writes to the live database. The scripts fill the local one, and make a backup:
 
@@ -50,6 +50,8 @@ The MCP server accepts a page only with the fields of `sample-content/`. A new f
 In the Worker, save posts only through `src/lib/save-post.ts`. It keeps the previous copy, refuses a save based on an old revision, and holds the rules for dates and addresses. Tags, pages and topics have `save-tag.ts`, `save-page.ts` and `save-topic.ts` next to it.
 
 The site shows drafts to any request on the MCP hostname, so `src/mcp/index.ts` hands it one only after the sign-in check and marks the answer as not to be cached.
+
+Pictures get on the site only through `src/lib/pictures.ts`. It makes them a small, still WebP without metadata and gives them a random address.
 
 Pages are cached for five minutes. A change through the MCP server clears that cache, so it shows at once.
 
