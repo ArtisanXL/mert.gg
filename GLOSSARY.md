@@ -37,7 +37,7 @@ A titled collection of posts, chosen by their tags and never by hand.
 _Avoid_: Category, series
 
 **Picture**:
-An image inside the text of a post.
+An image that the owner put on the site for a post or page to use.
 _Avoid_: Media, asset, attachment
 
 **Share image**:
@@ -59,7 +59,7 @@ Said of a draft that the owner has approved for publishing at a set time. Only t
 _Avoid_: Queued, planned
 
 **Deleted**:
-Said of content that is in no list any more, for readers or for the owner, but can be brought back from its previous copy.
+Said of content that is in no list any more, for readers or for the owner, but can be brought back from its previous copy. Only a picture is gone for good.
 _Avoid_: Archived, trashed, removed
 
 **Proposal**:
