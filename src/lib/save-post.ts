@@ -8,6 +8,7 @@
  */
 import type { Locale } from "~/i18n";
 import { countWords, fieldProblems, linkProblems, slugProblems } from "./content-checks.ts";
+import type { Render } from "./markdown.ts";
 import type { OgRenderInput } from "./share-image-drawing.ts";
 import { shareImageKey, TAGS_ON_IMAGE } from "./share-image.ts";
 
@@ -53,7 +54,7 @@ export interface SavedPost extends PostRef {
 export interface SavingTools {
   db: D1Database;
   images: Pick<R2Bucket, "put">;
-  render: (markdown: string) => Promise<string>;
+  render: Render;
   draw: (input: OgRenderInput) => Promise<Uint8Array<ArrayBuffer>>;
   /** Drops the cached pages. Throws when that fails. */
   clearPages: () => Promise<void>;
@@ -237,7 +238,7 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
     });
     checkFields(post);
     await checkLinks(locale, post, 0);
-    const html = await render(post.markdown);
+    const { html } = await render(post.markdown);
     return {
       locale,
       slug: post.slug,
@@ -334,6 +335,7 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
   return {
     createDrafts,
     planChange,
+    render,
 
     /**
      * Changes a post, publishes it or takes it back to draft.
@@ -352,7 +354,7 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
       const { before, after: post, drawAgain } = await planChange({ id, revision }, change, { revised });
       const { locale, status, publishedAt, revisedAt } = post;
       const address = `${locale}/${before.slug}`;
-      const html = await render(post.markdown);
+      const { html } = await render(post.markdown);
 
       await db
         .batch([
@@ -410,7 +412,7 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
       try {
         const updated = await db
           .prepare("UPDATE posts SET content_html = ?3 WHERE id = ?1 AND revision = ?2 RETURNING id")
-          .bind(id, row.revision, await render(post.markdown))
+          .bind(id, row.revision, (await render(post.markdown)).html)
           .first();
         const hasDrawnImage = post.status === "published" && !post.image;
         const outcome = updated && hasDrawnImage ? await drawShareImage(post.locale, post) : "done";

@@ -17,6 +17,7 @@ import {
 } from "~/lib/save-topic";
 import { isInTopic } from "~/lib/topics";
 import { addressOf, findPost, type PostAddress, toPostChange, type WantedChange } from "./post-changes.ts";
+import { whatReadersGet } from "./what-readers-get.ts";
 
 const LASTS_MINUTES = 60;
 
@@ -54,6 +55,9 @@ interface Copy {
 
 const PLAIN_FIELDS = ["status", "slug", "title", "description", "tags", "featured", "noindex", "canonical", "image"] as const;
 
+/** What the preview of a draft shows, in the page or in its head. */
+const PREVIEWED_FIELDS = ["title", "description", "markdown", "tags", "noindex", "canonical", "image"] as const;
+
 /** What a return to a previous copy brings back. Not if the post is published, its address or its counterpart. */
 const RETURNED_FIELDS = ["title", "description", "markdown", "tags", "featured", "noindex", "canonical", "image"] as const;
 
@@ -73,6 +77,15 @@ const changedFields = (before: Record<string, unknown>, after: Record<string, un
 const textDifference = (before: string, after: string) =>
   createTwoFilesPatch("", "", `${before}\n`, `${after}\n`, "", "", { context: 2, headerOptions: OMIT_HEADERS });
 
+function fieldDifference(before: PostState, after: PostState): Record<string, unknown> {
+  const difference: Record<string, unknown> = {};
+  for (const field of PLAIN_FIELDS) {
+    if (!same(before[field], after[field])) difference[field] = { from: before[field], to: after[field] };
+  }
+  if (before.markdown !== after.markdown) difference.markdown = textDifference(before.markdown, after.markdown);
+  return difference;
+}
+
 export function createProposals(db: D1Database, loadSaver: () => Promise<PostSaver>, now = () => new Date()) {
   async function store(change: Stored): Promise<{ proposal: string; expires: string }> {
     const id = crypto.randomUUID();
@@ -84,13 +97,31 @@ export function createProposals(db: D1Database, loadSaver: () => Promise<PostSav
     return { proposal: id, expires: new Date(time.valueOf() + LASTS_MINUTES * 60_000).toISOString() };
   }
 
-  /** Addresses of the posts with a translation key, other than one post. */
-  async function linkedTo(translationKey: string | null, id: number): Promise<string | null> {
+  /** The post with a translation key, other than one post. */
+  async function linkedTo(translationKey: string | null, id: number) {
     if (!translationKey) return null;
     return db
-      .prepare("SELECT locale || '/' || slug AS address FROM posts WHERE translation_key = ?1 AND id <> ?2")
+      .prepare("SELECT locale || '/' || slug AS address, status FROM posts WHERE translation_key = ?1 AND id <> ?2")
       .bind(translationKey, id)
-      .first<string>("address");
+      .first<{ address: string; status: Status }>();
+  }
+
+  /** How a post differs from what readers saw before it was taken back to draft. */
+  async function sinceLastPublished(id: number, after: PostState, counterpart: string | null) {
+    const body = await db
+      .prepare(
+        `SELECT body FROM previous_copies
+          WHERE kind = 'post' AND subject = ?1 AND json_extract(body, '$.status') = 'published' ORDER BY id DESC LIMIT 1`,
+      )
+      .bind(String(id))
+      .first<string>("body");
+    if (!body) return "There is no copy of what readers last saw.";
+    const seen = JSON.parse(body) as PostState;
+    const from = (await linkedTo(seen.translationKey, id))?.address ?? null;
+    return {
+      ...fieldDifference(seen, after),
+      ...(from === counterpart ? {} : { counterpart: { from, to: counterpart } }),
+    };
   }
 
   async function homePage(id: number, before: PostState, after: PostState) {
@@ -115,18 +146,29 @@ export function createProposals(db: D1Database, loadSaver: () => Promise<PostSav
 
   async function proposePost(proposed: Extract<Stored, { kind: "post" }>) {
     const { post, change, revised, counterpart } = proposed;
-    const { before, after, drawAgain } = await (await loadSaver()).planChange(post, change, { revised });
-    const difference: Record<string, unknown> = {};
-    for (const field of PLAIN_FIELDS) {
-      if (!same(before[field], after[field])) difference[field] = { from: before[field], to: after[field] };
+    const saver = await loadSaver();
+    const { before, after, drawAgain } = await saver.planChange(post, change, { revised });
+    const publishes = before.status === "draft" && after.status === "published";
+    const unseen = PREVIEWED_FIELDS.filter((field) => !same(before[field], after[field]));
+    if (publishes && unseen.length > 0) {
+      throw new SaveRefused(
+        "invalid",
+        `The preview shows the draft as it is saved, so the owner would not see the new ${unseen.join(", ")}. Use edit_draft first, then propose to publish it.`,
+      );
     }
+    const linked = counterpart
+      ? await db
+          .prepare("SELECT locale || '/' || slug AS address, status FROM posts WHERE id = ?1")
+          .bind(counterpart.id)
+          .first<{ address: string; status: Status }>()
+      : await linkedTo(after.translationKey, post.id);
+    const difference = fieldDifference(before, after);
     if (before.translationKey !== after.translationKey) {
-      const to = counterpart
-        ? await db.prepare("SELECT locale || '/' || slug AS address FROM posts WHERE id = ?1").bind(counterpart.id).first<string>("address")
-        : await linkedTo(after.translationKey, post.id);
-      difference.counterpart = { from: await linkedTo(before.translationKey, post.id), to };
+      difference.counterpart = {
+        from: (await linkedTo(before.translationKey, post.id))?.address ?? null,
+        to: linked?.address ?? null,
+      };
     }
-    if (before.markdown !== after.markdown) difference.markdown = textDifference(before.markdown, after.markdown);
     return {
       ...(await store(proposed)),
       post: addressOf(before),
@@ -136,6 +178,10 @@ export function createProposals(db: D1Database, loadSaver: () => Promise<PostSav
         after.revisedAt === null ? "none" : before.revisedAt === after.revisedAt ? `stays ${after.revisedAt}` : "moves to when this is applied",
       shareImage: drawAgain ? "is drawn again" : "stays",
       ...(await homePage(post.id, before, after)),
+      ...(publishes ? { readersGet: await whatReadersGet(db, after, await saver.render(after.markdown), linked) } : {}),
+      ...(publishes && before.firstPublishedAt
+        ? { sinceLastPublished: await sinceLastPublished(post.id, after, linked?.address ?? null) }
+        : {}),
     };
   }
 

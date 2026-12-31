@@ -109,7 +109,7 @@ export async function readContent(dir: string): Promise<Content> {
   for (const locale of LOCALES) {
     for (const slug of await names(`posts/${locale}`, ".md")) {
       const post = parsePost(await readFile(join(dir, `posts/${locale}/${slug}.md`), "utf8"), locale, slug);
-      posts.push({ ...post, html: await render(post.markdown) });
+      posts.push({ ...post, html: (await render(post.markdown)).html });
     }
     for (const slug of await names(`pages/${locale}`, ".json")) {
       pages.push({ locale, slug, body: JSON.stringify(await json(`pages/${locale}/${slug}.json`)) });

@@ -23,7 +23,7 @@ beforeEach(async () => {
   db = await sampleDatabase();
   time = START;
   const now = () => time;
-  saver = createPostSaver({ db, images: { put }, render: async (markdown) => `<p>${markdown}</p>`, draw, clearPages, now });
+  saver = createPostSaver({ db, images: { put }, render: async (markdown) => ({ html: `<p>${markdown}</p>`, rawHtml: [] }), draw, clearPages, now });
   proposals = createProposals(db, async () => saver, now);
 });
 
@@ -89,6 +89,37 @@ describe("a proposal", () => {
     await proposals.apply((await post("sample-draft", { status: "draft" })).proposal);
     expect(await row("sample-draft")).toMatchObject({ status: "draft" });
     expect((await post("sample-draft", { status: "published" })).publishDate).toBe(`stays ${START.toISOString()}`);
+  });
+
+  it("shows what readers last saw next to a post that was published before", async () => {
+    expect(await post("sample-draft", { status: "published" })).not.toHaveProperty("sinceLastPublished");
+    await proposals.apply((await post("sample-post", { title: "Seen last" })).proposal);
+    await proposals.apply((await post("sample-post", { status: "draft" })).proposal);
+    expect((await post("sample-post", { status: "published" })).sinceLastPublished).toEqual({});
+
+    const { id } = (await row("sample-post"))!;
+    const edit = async (change: Parameters<PostSaver["change"]>[1]) =>
+      saver.change({ id: id as number, revision: (await row("sample-post"))!.revision as number }, change, { revised: true });
+    await edit({ title: "First idea" });
+    await edit({ title: "Better", markdown: "New words", translationKey: null });
+    const { difference, sinceLastPublished } = await post("sample-post", { status: "published" });
+    expect(difference).toEqual({ status: { from: "draft", to: "published" } });
+    expect(sinceLastPublished).toEqual({
+      title: { from: "Seen last", to: "Better" },
+      markdown: expect.stringContaining("+New words"),
+      counterpart: { from: "tr/ornek-yazi", to: null },
+    });
+    await db.prepare("DELETE FROM previous_copies").all();
+    expect((await post("sample-post", { status: "published" })).sinceLastPublished).toContain("no copy");
+  });
+
+  it("publishes only what the preview shows, and can link the counterpart at the same time", async () => {
+    await expect(post("sample-draft", { status: "published", title: "Unseen", tags: ["edge"] })).rejects.toThrow("new title, tags. Use edit_draft first");
+    await published("yalniz", { locale: "tr" });
+    expect(await post("sample-draft", { status: "published", counterpart: "yalniz" })).toMatchObject({
+      difference: { counterpart: { from: null, to: "tr/yalniz" } },
+      readersGet: { counterpart: { address: "tr/yalniz", status: "published" } },
+    });
   });
 
   it("names the featured posts that come on the home page and drop off it", async () => {
@@ -457,7 +488,7 @@ describe("a refresh", () => {
       db, images: { put }, draw, clearPages,
       render: async () => {
         await saver.change({ id, revision }, { title: "Better" }, { revised: false });
-        return "stale";
+        return { html: "stale", rawHtml: [] };
       },
     });
     await slow.refresh(id);
