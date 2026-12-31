@@ -10,14 +10,17 @@ import { getPage, getPost, listPages, listPosts, listTags, listTopics } from "./
 import { createDraftTools } from "./drafts.ts";
 import { createProposals } from "./proposals.ts";
 import type { McpServices } from "./index.ts";
+import { noPost } from "./post-changes.ts";
 import { previewPath } from "./preview.ts";
 import { searchPosts } from "./search.ts";
+import { suggestLinks } from "./suggest-links.ts";
 
 const INSTRUCTIONS = `The content of mert.gg, a personal blog in Turkish (tr) and English (en).
 A post is in one language. The post that says the same in the other language is its counterpart; both have the same translationKey.
 A draft is not visible to readers. Topics gather posts by their tags.
 You can create and edit drafts and add tags without asking first. A new post is drafted in both languages.
 Give the owner the preview address of a draft you wrote.
+Use suggest_links for a new post. You can add links to a draft without asking first, and propose them for a published post. A link marked "after publishing" leads to a draft: propose it only once that draft is published.
 What readers see changes in two steps: publishing a post or taking it back to draft, editing a published post, changing a page, adding, changing or ordering topics, renaming a tag, returning to a previous copy, refreshing all posts.
 A page has the same fields and equally long lists in both languages, so change both together.
 First propose the change. Show the owner the whole difference and what follows from it, in the conversation. Call apply_proposal only after the owner has said yes to that difference.
@@ -136,6 +139,21 @@ export function createServer({ db, loadSaver, origin }: Omit<McpServices, "site"
   );
 
   server.registerTool(
+    "suggest_links",
+    {
+      title: "Suggest links",
+      description:
+        "For one post, draft or published, names up to three published posts in the same language that it can link to (linkTo) and up to three that can link to it (linkFrom). Links that are already there are left out. The reason has the shared tags, up to three shared words as the linking post writes them, and the sentence of the linking post that shares the most words, or null when its text has none of them.",
+      inputSchema: z.object({ locale, slug: z.string() }),
+      annotations: READS,
+    },
+    async (post) => {
+      const suggestions = await suggestLinks(db, post);
+      return suggestions ? answer(suggestions) : refused(noPost(post));
+    },
+  );
+
+  server.registerTool(
     "get_post",
     {
       title: "Read a post",
@@ -145,7 +163,7 @@ export function createServer({ db, loadSaver, origin }: Omit<McpServices, "site"
     },
     async ({ locale, slug }) => {
       const post = await getPost(db, locale, slug);
-      return post ? answer(post) : refused(`There is no post ${locale}/${slug}. See list_posts.`);
+      return post ? answer(post) : refused(noPost({ locale, slug }));
     },
   );
 
