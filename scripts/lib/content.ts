@@ -59,6 +59,9 @@ export interface PageSource {
   body: string;
 }
 
+/** The record of a picture. Its file is at the address, inside `content/`. */
+export type PictureSource = Pick<ListedPicture, "address" | "width" | "height" | "fileName" | "storedAt">;
+
 /** What was deleted, with what it said as JSON. */
 export type DeletedSource = Omit<Deleted, "copy" | "body"> & { body: unknown };
 
@@ -67,7 +70,7 @@ export interface Content {
   tags: TagSource[];
   topics: TopicSource[];
   pages: PageSource[];
-  pictures: ListedPicture[];
+  pictures: PictureSource[];
   deleted: DeletedSource[];
 }
 
@@ -128,7 +131,7 @@ export async function readContent(dir: string): Promise<Content> {
       pages.push({ locale, slug, body: JSON.stringify(await json(`pages/${locale}/${slug}.json`)) });
     }
   }
-  const pictures: ListedPicture[] = await listIn("pictures.json");
+  const pictures: PictureSource[] = await listIn("pictures.json");
   for (const { address } of pictures) {
     if (!(await isThere(join(dir, address)))) throw new Error(`content${address} is missing`);
   }

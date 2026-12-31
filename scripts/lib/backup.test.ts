@@ -88,14 +88,17 @@ it("keeps deleted content, which can still be brought back", async () => {
 it("keeps deleted content of every kind", async () => {
   const add = async (kind: string, subject: string, address: string, body: object) => {
     await db.prepare("INSERT INTO previous_copies (kind, subject, body, created_at) VALUES (?1, ?2, ?3, '2026-06-01 10:00:00')").bind(kind, subject, JSON.stringify(body)).all();
-    await db.prepare("INSERT INTO deleted_content SELECT ?1, ?2, ?3, 4, max(id), 0 FROM previous_copies").bind(kind, subject, address).all();
+    await db.prepare("INSERT INTO deleted_content (kind, subject, address, revision, copy, was_published) SELECT ?1, ?2, ?3, 4, max(id), 0 FROM previous_copies").bind(kind, subject, address).all();
   };
   await add("tag", "1", "old-tag", { slug: "old-tag", tr: "Eski", en: "Old" });
-  await add("topic", "2026", "2026", { slug: "2026", match: { all: [], any: [] } });
+  await add("topic", "2026", "2026", { slug: "2026", match: { all: ["edge"], any: [] } });
+  await add("topic", "2026", "2026", { slug: "2026", match: { all: ["laravel"], any: [] } });
   const files = await filesOf(db);
-  const loaded = await databaseFrom(await folderWith(files));
+  const folder = await folderWith(files);
+  const loaded = await databaseFrom(folder, folder);
   expect((await loaded.prepare("SELECT kind, subject, address, revision FROM deleted_content ORDER BY kind").all()).results).toEqual([
     { kind: "tag", subject: "-1", address: "old-tag", revision: 4 },
+    { kind: "topic", subject: "2026", address: "2026", revision: 4 },
     { kind: "topic", subject: "2026", address: "2026", revision: 4 },
   ]);
   const strip = (text: string | undefined) => JSON.parse(text!).map(({ subject, ...rest }: { subject: string }) => rest);

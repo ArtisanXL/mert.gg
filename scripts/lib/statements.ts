@@ -38,12 +38,12 @@ const deletedStatements = (deleted: DeletedSource[]): Statement[] => [
         `INSERT INTO deleted_content (kind, subject, address, revision, copy, was_published)
          SELECT ${["kind", "subject", "address", "revision"].map(field).join(", ")},
                 (SELECT max(id) FROM previous_copies WHERE kind = ${field("kind")}
-                    AND subject = ${field("subject")} AND created_at = ${field("deletedAt")}),
+                    AND subject = ${field("subject")} AND created_at = ${field("deletedAt")} AND body = ${field("body")}),
                 ${field("wasPublished")}
           WHERE NOT (${field("kind")} = 'post' AND EXISTS (SELECT 1 FROM posts
             WHERE id = CAST(${field("subject")} AS INTEGER)
                OR ${field("wasPublished")} AND locale || '/' || slug = ${field("address")}))`,
-        { kind, subject, address, revision, wasPublished, deletedAt },
+        { kind, subject, address, revision, wasPublished, deletedAt, body },
       ),
     ];
   }),
