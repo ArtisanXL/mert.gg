@@ -3,6 +3,8 @@ import type { Locale } from "~/i18n";
 import { createPostSaver, type PostSaver, type SavedPost } from "~/lib/save-post";
 import { createStore } from "~/lib/store";
 import { sampleDatabase } from "~/lib/test-database";
+import { getPost } from "./content.ts";
+import { createDeleting } from "./deleting.ts";
 import { createProposals } from "./proposals.ts";
 
 const START = new Date("2026-06-01T10:00:00.000Z");
@@ -14,8 +16,10 @@ let db: D1Database;
 let time: Date;
 let saver: PostSaver;
 let proposals: ReturnType<typeof createProposals>;
+let deleting: ReturnType<typeof createDeleting>;
 const draw = vi.fn(async (_: unknown) => new Uint8Array([1]));
 const put = vi.fn();
+const remove = vi.fn(async (_: unknown) => {});
 const clearPages = vi.fn(async () => {});
 
 beforeEach(async () => {
@@ -23,13 +27,14 @@ beforeEach(async () => {
   db = await sampleDatabase();
   time = START;
   const now = () => time;
-  saver = createPostSaver({ db, images: { put }, render: async (markdown) => `<p>${markdown}</p>`, draw, clearPages, now });
+  saver = createPostSaver({ db, images: { put, delete: remove }, render: async (markdown) => `<p>${markdown}</p>`, draw, clearPages, now });
   proposals = createProposals(db, async () => saver, now);
+  deleting = createDeleting(db, async () => saver);
 });
 
 const row = (slug: string) => db.prepare("SELECT * FROM posts WHERE slug = ?").bind(slug).first<Record<string, unknown>>();
 const everything = async () =>
-  JSON.stringify(await Promise.all(["posts", "post_tags", "tags", "pages", "topics", "topic_texts", "previous_copies"].map(async (table) => (await db.prepare(`SELECT * FROM ${table}`).all()).results)));
+  JSON.stringify(await Promise.all(["posts", "post_tags", "tags", "pages", "topics", "topic_texts", "previous_copies", "deleted_content"].map(async (table) => (await db.prepare(`SELECT * FROM ${table}`).all()).results)));
 
 const post = async (slug: string, changes: Parameters<typeof proposals.post>[1], how = rewrite, locale: Locale = "en") =>
   proposals.post({ locale, slug, revision: (await row(slug))!.revision as number }, changes, how);
@@ -454,7 +459,7 @@ describe("a refresh", () => {
   it("leaves a post alone that is saved at the same time", async () => {
     const { id, revision } = (await row("sample-post")) as { id: number; revision: number };
     const slow = createPostSaver({
-      db, images: { put }, draw, clearPages,
+      db, images: { put, delete: remove }, draw, clearPages,
       render: async () => {
         await saver.change({ id, revision }, { title: "Better" }, { revised: false });
         return "stale";
@@ -463,5 +468,195 @@ describe("a refresh", () => {
     await slow.refresh(id);
     expect((await row("sample-post"))!.content_html).not.toBe("stale");
     expect(draw).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("deleting and bringing back a draft", () => {
+  const draftOf = async (slug: string, { locale = "en" as Locale, translationKey = null as string | null } = {}) =>
+    (await saver.createDrafts([{ locale, draft: { slug, title: `About ${slug}`, description: "D", markdown: "M", tags: ["laravel", "edge"], translationKey } }]))[0]!;
+  const propose = (slug: string, locale: Locale = "en") => proposals.deletion({ locale, slug });
+  const deleted = async (slug: string, locale: Locale = "en") => {
+    const applied = await proposals.apply((await propose(slug, locale)).proposal);
+    if (applied.kind !== "deleted post") throw new Error("Not a deletion");
+    return applied;
+  };
+  const taken = async (slug: string) => proposals.apply((await post(slug, { status: "draft" })).proposal);
+
+  it("changes nothing until it is applied, and nothing at all when the draft changed since", async () => {
+    const draft = await draftOf("mine");
+    const before = await everything();
+    const { proposal } = await propose("mine");
+    expect(await everything()).toBe(before);
+    await saver.change(draft, { title: "Changed" }, { revised: false });
+    const changed = await everything();
+    await expect(proposals.apply(proposal)).rejects.toThrow("changed in the meantime");
+    expect(await everything()).toBe(changed);
+  });
+
+  it("is refused when the draft was published since", async () => {
+    const draft = await draftOf("mine");
+    const { proposal } = await propose("mine");
+    await saver.change(draft, { status: "published" }, { revised: false });
+    await expect(proposals.apply(proposal)).rejects.toThrow("changed in the meantime");
+    expect(await row("mine")).toMatchObject({ status: "published" });
+  });
+
+  it("removes the share image and clears the cache for a post that readers saw", async () => {
+    await published("seen");
+    await taken("seen");
+    vi.clearAllMocks();
+    expect(await deleted("seen")).toMatchObject({ shareImage: "done", pageCache: "done" });
+    expect(remove.mock.calls).toEqual([["en/blog/seen/og.png"]]);
+    expect(clearPages).toHaveBeenCalledOnce();
+  });
+
+  it("stands when the share image can't be removed, and says so", async () => {
+    await published("seen");
+    await taken("seen");
+    remove.mockRejectedValueOnce(new Error("no"));
+    vi.spyOn(console, "error").mockImplementationOnce(() => {});
+    expect(await deleted("seen")).toMatchObject({ shareImage: "failed", pageCache: "done", next: expect.stringContaining("delete it again") });
+    expect(await row("seen")).toBeNull();
+  });
+
+  it("gives back the id, tags, every date and older copies, with a higher revision", async () => {
+    await published("seen");
+    time = minutesLater(5);
+    await proposals.apply((await post("seen", { title: "Better", tags: ["laravel", "edge"] })).proposal);
+    await taken("seen");
+    await db.prepare("UPDATE posts SET created_at = '2020-01-01 00:00:00' WHERE slug = 'seen'").all();
+    const before = (await row("seen"))!;
+    const old = await propose("seen");
+    const edit = await post("seen", { status: "published" });
+    const { copy } = await deleted("seen");
+    await expect(proposals.apply(edit.proposal)).rejects.toThrow("no such post");
+    await expect(proposals.returnTo(copy, rewrite)).rejects.toThrow(/deleted.*bring_back/);
+
+    await deleting.bringBack(copy);
+    const { updated_at: _, ...kept } = before;
+    expect(await row("seen")).toMatchObject({ ...kept, revision: (before.revision as number) + 1 });
+    expect(before).toMatchObject({ first_published_at: START.toISOString(), revised_at: minutesLater(5).toISOString() });
+    expect((await getPost(db, "en", "seen"))!.tags).toEqual(["laravel", "edge"]);
+    for (const { proposal } of [old, edit]) await expect(proposals.apply(proposal)).rejects.toThrow("changed in the meantime");
+    const copies = await proposals.copiesOfPost({ locale: "en", slug: "seen" });
+    expect(copies).toMatchObject(["Better", "Better", "seen", "seen"].map((title) => ({ title })));
+  });
+
+  it("leaves the counterpart as it is, and is linked to it again", async () => {
+    await draftOf("mine", { translationKey: "k" });
+    await draftOf("benim", { locale: "tr", translationKey: "k" });
+    const other = await row("benim");
+    const { copy } = await deleted("mine");
+    expect(await row("benim")).toEqual(other);
+    expect(await deleting.bringBack(copy)).toMatchObject({ unlinked: false });
+    expect(await row("mine")).toMatchObject({ translation_key: "k" });
+  });
+
+  it("comes back unlinked when the counterpart got another post", async () => {
+    await draftOf("mine", { translationKey: "k" });
+    await draftOf("benim", { locale: "tr", translationKey: "k" });
+    const { copy } = await deleted("mine");
+    await draftOf("replacement", { translationKey: "k" });
+    expect(await deleting.bringBack(copy)).toMatchObject({ unlinked: true });
+    expect(await row("mine")).toMatchObject({ translation_key: null });
+    expect(await row("replacement")).toMatchObject({ translation_key: "k", revision: 1 });
+  });
+
+  it("comes back unlinked when the counterpart was linked elsewhere under another key", async () => {
+    await draftOf("mine", { translationKey: "k" });
+    const other = await draftOf("benim", { locale: "tr", translationKey: "k" });
+    const { copy } = await deleted("mine");
+    await saver.change(other, { translationKey: "k2" }, { revised: false });
+    expect(await deleting.bringBack(copy)).toMatchObject({ unlinked: true });
+    expect(await row("mine")).toMatchObject({ translation_key: null });
+  });
+
+  it("links both languages again when both were deleted", async () => {
+    await draftOf("mine", { translationKey: "k" });
+    await draftOf("benim", { locale: "tr", translationKey: "k" });
+    const [first, second] = [await deleted("mine"), await deleted("benim", "tr")];
+    expect(await deleting.bringBack(first.copy)).toMatchObject({ unlinked: false });
+    expect(await deleting.bringBack(second.copy)).toMatchObject({ unlinked: false });
+    expect((await getPost(db, "en", "mine"))!.counterpart).toMatchObject({ slug: "benim" });
+  });
+
+  it("leaves no change in the previous copies, because it says the same", async () => {
+    await draftOf("mine");
+    await deleting.bringBack((await deleted("mine")).copy);
+    expect(await proposals.copiesOfPost({ locale: "en", slug: "mine" })).toMatchObject([{ thenChanged: [] }]);
+  });
+
+  it("tells an edit that was being saved that the draft is gone", async () => {
+    await published("seen");
+    await taken("seen");
+    const { id, revision } = (await row("seen")) as unknown as { id: number; revision: number };
+    const { proposal } = await propose("seen");
+    const slow = createPostSaver({
+      db, images: { put, delete: remove }, draw, clearPages,
+      render: async () => {
+        await proposals.apply(proposal);
+        return "";
+      },
+    });
+    await expect(slow.change({ id, revision }, { title: "X" }, { revised: false })).rejects.toThrow("changed in the meantime");
+  });
+
+  it("frees an address that readers never saw, and then needs a new one", async () => {
+    await draftOf("mine");
+    const { copy } = await deleted("mine");
+    await draftOf("mine");
+    await expect(deleting.bringBack(copy)).rejects.toThrow(/About mine.*en\/mine.*newSlug/);
+    await expect(deleting.bringBack(copy, "Not good")).rejects.toThrow("a-z, 0-9");
+    await expect(deleting.bringBack(copy, "sample-post")).rejects.toThrow("Sample post");
+    expect(await deleting.bringBack(copy, "mine-again")).toMatchObject({ post: { slug: "mine-again", revision: 2 } });
+    expect((await row("mine-again"))!.id).not.toBe((await row("mine"))!.id);
+  });
+
+  it("keeps an address that readers saw for the deleted post, in its language only", async () => {
+    await published("seen");
+    await taken("seen");
+    const { copy } = await deleted("seen");
+    const refused = new RegExp(`en/seen.*bring_back.*copy ${copy}`);
+    await expect(draftOf("seen")).rejects.toThrow(refused);
+    const other = await draftOf("other");
+    await expect(saver.change(other, { slug: "seen" }, { revised: false })).rejects.toThrow(refused);
+    await draftOf("seen", { locale: "tr" });
+    const { copy: second } = await deleted("other");
+    await expect(deleting.bringBack(second, "seen")).rejects.toThrow(refused);
+    await expect(deleting.bringBack(copy, "elsewhere")).rejects.toThrow("its address can't change");
+    await deleting.bringBack(copy);
+    expect(await db.prepare("SELECT status FROM posts WHERE locale = 'en' AND slug = 'seen'").first("status")).toBe("draft");
+  });
+
+  it("can't bring a draft to an address that a later post showed", async () => {
+    await draftOf("shared");
+    const { copy: first } = await deleted("shared");
+    await published("shared");
+    await taken("shared");
+    const { copy: second } = await deleted("shared");
+    await expect(deleting.bringBack(first)).rejects.toThrow(`copy ${second}`);
+  });
+
+  it("refuses the address also when the post is deleted while another is being saved", async () => {
+    await published("seen");
+    await taken("seen");
+    const { proposal } = await propose("seen");
+    const slow = createPostSaver({
+      db, images: { put, delete: remove }, draw, clearPages,
+      render: async () => {
+        await proposals.apply(proposal);
+        return "";
+      },
+    });
+    await expect(slow.createDrafts([{ locale: "en", draft: { slug: "seen", title: "T", description: "D", markdown: "M" } }])).rejects.toThrow("bring_back");
+    expect(await row("seen")).toBeNull();
+  });
+
+  it("comes back once, also when asked twice at the same moment", async () => {
+    await draftOf("mine");
+    const { copy } = await deleted("mine");
+    const results = await Promise.allSettled([deleting.bringBack(copy), deleting.bringBack(copy)]);
+    expect(results.map(({ status }) => status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(await row("mine")).toMatchObject({ revision: 2 });
   });
 });

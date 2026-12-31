@@ -38,7 +38,7 @@ async function sampleServices(render = async (markdown: string) => `<p>${markdow
     },
     loadSaver: async () => createPostSaver({
       db,
-      images: { put: vi.fn() },
+      images: { put: vi.fn(), delete: vi.fn() },
       render,
       draw: async () => new Uint8Array([1]),
       clearPages: async () => {},
@@ -136,7 +136,7 @@ describe("tools", () => {
       "get_page", "get_post", "list_pages", "list_pictures", "list_posts", "list_previous_copies", "list_tags", "list_topics", "search_posts", "suggest_links", "view_picture",
     ]);
     expect(names(({ readOnlyHint, destructiveHint }) => !readOnlyHint && destructiveHint === false)).toEqual([
-      "add_tag", "create_draft", "edit_draft", "propose_new_topic", "propose_page_change", "propose_post_change", "propose_refresh", "propose_return", "propose_tag_names",
+      "add_tag", "bring_back", "create_draft", "edit_draft", "propose_delete", "propose_new_topic", "propose_page_change", "propose_post_change", "propose_refresh", "propose_return", "propose_tag_names",
       "propose_topic_change", "propose_topic_order",
     ]);
     expect(names(({ readOnlyHint, destructiveHint }) => !readOnlyHint && destructiveHint !== false)).toEqual(["apply_proposal", "fetch_picture"]);
@@ -555,6 +555,59 @@ describe("changing what readers see", () => {
     expect((await use("list_previous_copies", { post: { locale: "en", slug: "sample-post" } })).value).toEqual([]);
     expect((await use("list_previous_copies", {})).value).toContain("Give one of");
     expect((await use("propose_return", { copy: 99 })).value).toContain("no previous copy 99");
+  });
+});
+
+describe("deleting a draft", () => {
+  beforeEach(async () => {
+    services = await sampleServices();
+  });
+
+  const draft = { locale: "en", slug: "sample-draft" };
+  const propose = (post: object) => use("propose_delete", { post });
+  const apply = async (proposal: string) => use("apply_proposal", { proposal });
+  const slugs = async (tool: string, input = {}) => (await use(tool, input)).value.map(({ slug }: { slug: string }) => slug);
+
+  it("shows the draft first, and takes it out of every list after the yes", async () => {
+    const { value } = await propose(draft);
+    expect(value).toMatchObject({
+      deletes: { ...draft, title: "Sample draft", status: "draft", markdown: expect.any(String) },
+      preview: "https://mcp.mert.gg/preview/en/sample-draft/",
+      reminder: "en/sample-draft has no counterpart in tr.",
+    });
+    expect(await slugs("list_posts")).toContain("sample-draft");
+    expect((await apply(value.proposal)).value).toMatchObject({ kind: "deleted post", post: "en/sample-draft", copy: expect.any(Number) });
+    expect(await slugs("list_posts")).not.toContain("sample-draft");
+    expect(await slugs("search_posts", { query: "draft" })).not.toContain("sample-draft");
+    expect((await use("get_post", draft)).value).toContain("no post en/sample-draft");
+    expect((await apply(value.proposal)).value).toContain("already applied");
+  });
+
+  it("takes exactly one draft, and no published post", async () => {
+    expect((await propose({ locale: "en", slug: "sample-post" })).value).toMatch(/is published.*back to draft first/);
+    expect((await propose({ locale: "en", slug: "nope" })).value).toContain("no post en/nope");
+    expect((await use("propose_delete", {})).isError).toBe(true);
+  });
+
+  it("lists what was deleted, and brings it back in one step", async () => {
+    const before = (await use("get_post", draft)).value;
+    await apply((await propose(draft)).value.proposal);
+    const { value: deleted } = await use("list_previous_copies", { deleted: true });
+    expect(deleted).toEqual([{
+      copy: expect.any(Number), deletedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/),
+      kind: "post", address: "en/sample-draft", title: "Sample draft", wasPublished: false,
+    }]);
+    expect((await use("bring_back", { copy: deleted[0].copy })).value).toMatchObject({
+      posts: [{ ...draft, status: "draft", revision: 2, preview: "https://mcp.mert.gg/preview/en/sample-draft/" }],
+      reminder: "en/sample-draft has no counterpart in tr.",
+    });
+    expect((await use("get_post", draft)).value).toEqual({ ...before, revision: 2 });
+    expect((await use("list_previous_copies", { deleted: true })).value).toEqual([]);
+    expect((await use("bring_back", { copy: deleted[0].copy })).value).toContain("Nothing deleted has the copy");
+  });
+
+  it("tells Claude that deleting needs the owner's yes and bringing back a draft doesn't", () => {
+    expect(client.getInstructions()).toMatch(/Deleting a draft needs the owner's yes.*bring_back.*without asking first/);
   });
 });
 

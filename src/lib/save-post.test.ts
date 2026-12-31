@@ -24,7 +24,7 @@ beforeEach(async () => {
   };
   saver = createPostSaver({
     db, render: tools.render, draw: tools.draw, clearPages: tools.clearPages,
-    images: { put: tools.put }, now: () => new Date(time),
+    images: { put: tools.put, delete: async () => {} }, now: () => new Date(time),
   } as unknown as SavingTools);
 });
 

@@ -49,6 +49,8 @@ The MCP server accepts a page only with the fields of `sample-content/`. A new f
 
 In the Worker, save posts only through `src/lib/save-post.ts`. It keeps the previous copy, refuses a save based on an old revision, and holds the rules for dates and addresses. Tags, pages and topics have `save-tag.ts`, `save-page.ts` and `save-topic.ts` next to it.
 
+Deleting a draft removes its rows and lists it in `deleted_content`, with the previous copy that brings it back (`src/lib/deleted-content.ts`, `src/mcp/deleting.ts`). An address that readers once saw stays reserved there for its post.
+
 The site shows drafts to any request on the MCP hostname, so `src/mcp/index.ts` hands it one only after the sign-in check and marks the answer as not to be cached.
 
 Pictures get on the site only through `src/lib/pictures.ts`. It makes them a small, still WebP without metadata and gives them a random address. `fetch_picture` stores one at once, without a proposal, because no reader sees it before a post uses it.
