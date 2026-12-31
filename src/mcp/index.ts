@@ -3,7 +3,9 @@ import { createMcpHandler } from "@modelcontextprotocol/server";
 import type { JWTVerifyGetKey } from "jose";
 import { type AccessSettings, isSignedIn } from "./access.ts";
 import { SITE } from "~/consts";
+import { isPicturePath, type Pictures } from "~/lib/pictures";
 import type { PostSaver } from "~/lib/save-post";
+import type { FetchElsewhere } from "./fetch-picture.ts";
 import { previewedPath } from "./preview.ts";
 import { createServer } from "./server.ts";
 
@@ -19,6 +21,8 @@ export interface McpServices {
   loadSaver: () => Promise<PostSaver>;
   /** The site. It shows drafts to a request on this hostname, so it only gets one after the sign-in check. */
   site: (request: Request) => Promise<Response>;
+  pictures: Pictures;
+  fetchElsewhere: FetchElsewhere;
 }
 
 /** The Worker's cache ignores the hostname, so nothing from here may be stored in it. The site's pages ask for the opposite. */
@@ -42,13 +46,15 @@ const refuse = (status: number, text: string) => uncached(new Response(text, { s
  */
 export async function handleMcp(
   request: Request,
-  { db, loadSaver, site }: McpServices,
+  { site, ...services }: McpServices,
   { access = ACCESS, keys, dev = import.meta.env.DEV }: { access?: AccessSettings; keys?: JWTVerifyGetKey; dev?: boolean } = {},
 ): Promise<Response> {
   if (!dev && !(await isSignedIn(request, access, keys))) return refuse(403, "Forbidden");
   const url = new URL(request.url);
   const previewed = previewedPath(url.pathname);
-  if (previewed && ["GET", "HEAD"].includes(request.method)) {
+  const reads = ["GET", "HEAD"].includes(request.method);
+  if (reads && isPicturePath(url.pathname)) return uncached(await services.pictures.serve(request));
+  if (previewed && reads) {
     return uncached(await site(new Request(new URL(previewed, url), request)));
   }
   if (url.pathname !== "/") {
@@ -56,5 +62,5 @@ export async function handleMcp(
     return uncached(Response.redirect(SITE.url + url.pathname + url.search, 302));
   }
   if (["Origin", "Sec-Fetch-Site"].some((name) => request.headers.has(name))) return refuse(403, "Forbidden");
-  return uncached(await createMcpHandler(() => createServer({ db, loadSaver, origin: url.origin })).fetch(request));
+  return uncached(await createMcpHandler(() => createServer({ ...services, origin: url.origin })).fetch(request));
 }

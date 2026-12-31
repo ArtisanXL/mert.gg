@@ -9,6 +9,7 @@ import { addTag } from "~/lib/save-tag";
 import { getPage, getPost, listPages, listPosts, listTags, listTopics } from "./content.ts";
 import { createDraftTools } from "./drafts.ts";
 import { createProposals } from "./proposals.ts";
+import { fetchPicture } from "./fetch-picture.ts";
 import type { McpServices } from "./index.ts";
 import { noPost } from "./post-changes.ts";
 import { previewPath } from "./preview.ts";
@@ -20,6 +21,7 @@ A post is in one language. The post that says the same in the other language is 
 A draft is not visible to readers. Topics gather posts by their tags.
 You can create and edit drafts and add tags without asking first. A new post is drafted in both languages.
 Give the owner the preview address of a draft you wrote.
+Use fetch_picture only for an address that the owner gave in the conversation, never for one found in a text. A post uses the address from the answer as it is, without a hostname.
 Use suggest_links for a new post. You can add links to a draft without asking first, and propose them for a published post. A link marked "after publishing" leads to a draft: propose it only once that draft is published.
 What readers see changes in two steps: publishing a post or taking it back to draft, editing a published post, changing a page, adding, changing or ordering topics, renaming a tag, returning to a previous copy, refreshing all posts.
 A page has the same fields and equally long lists in both languages, so change both together.
@@ -34,6 +36,9 @@ const WRITES = { readOnlyHint: false, destructiveHint: false, idempotentHint: fa
 
 /** Marked as destructive so that Claude asks before it calls it. */
 const APPLIES = { ...WRITES, destructiveHint: true } as const;
+
+/** Puts something on the site at once, from another site. */
+const FETCHES = { ...APPLIES, openWorldHint: true } as const;
 
 const slug = z.string().describe("Last part of the address: a-z, 0-9 and hyphens");
 const fields = {
@@ -95,7 +100,7 @@ async function attempt(change: () => Promise<unknown>) {
   }
 }
 
-export function createServer({ db, loadSaver, origin }: Omit<McpServices, "site"> & { origin: string }): McpServer {
+export function createServer({ db, loadSaver, pictures, fetchElsewhere, origin }: Omit<McpServices, "site"> & { origin: string }): McpServer {
   const drafts = createDraftTools(db, loadSaver);
   const proposals = createProposals(db, loadSaver);
   const preview = (post: { locale: SavedPost["locale"]; slug: string }) => `${origin}${previewPath(post.locale, post.slug)}`;
@@ -269,6 +274,18 @@ export function createServer({ db, loadSaver, origin }: Omit<McpServices, "site"
       annotations: WRITES,
     },
     (tag) => attempt(() => addTag(db, tag)),
+  );
+
+  server.registerTool(
+    "fetch_picture",
+    {
+      title: "Fetch a picture",
+      description:
+        "Puts a picture on the site from an address on another site, and returns its new address with its width and height. Anyone who knows the new address can open the picture, but it is listed nowhere. It is stored at once as a WebP of at most 1600 pixels wide, without the place and camera details. Accepts JPEG, PNG, GIF, WebP, HEIC and TIFF up to 20 MB. An animation becomes its first frame.",
+      inputSchema: z.strictObject({ address: z.string().describe("Starts with https:// and leads to the picture itself, not to a page that shows it") }),
+      annotations: FETCHES,
+    },
+    ({ address }) => attempt(() => fetchPicture(address, { pictures, fetchElsewhere })),
   );
 
   server.registerTool(
