@@ -59,7 +59,7 @@ These work with the live site, and need `pnpm exec cf auth login` first. The sec
 
 | Command | What it does |
 | :-- | :-- |
-| `pnpm content:export --remote` | Back up the live posts, pages, topics and tags to `content/` (`--force` replaces what is there) |
+| `pnpm content:export --remote` | Back up the live posts, pages, topics, tags, pictures and deleted content to `content/` (`--force` replaces what is there) |
 | `pnpm run deploy` | Deploy the Worker by hand, from this computer |
 
 The author's name and profile links are built into the site. `.env` is not in git, so the automatic deploy needs the same three values (`AUTHOR_NAME`, `AUTHOR_TWITTER`, `AUTHOR_LINKEDIN`) as build variables. Without them the site shows "mert.gg" as the author and leaves the two links out. After changing a value, deploy again.
@@ -90,6 +90,7 @@ translationKey: "cold-start-peace"
 | :-- | :-- | :-- |
 | `title`, `description`, `pubDate` | Yes | |
 | `updatedDate` | No | Date of the last real change |
+| `firstPubDate` | No | When readers first saw the post, if `pubDate` doesn't say it. The export writes it for a post that was taken back to draft |
 | `tags` | No | Slugs from `content/tags.json` |
 | `translationKey` | No | The same value on the Turkish and English versions links them |
 | `featured` | No | Shows the post as featured on the home page |

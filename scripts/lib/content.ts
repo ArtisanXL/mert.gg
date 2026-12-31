@@ -2,8 +2,12 @@
 import { access, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import matter from "gray-matter";
+import type { Deleted } from "../../src/lib/deleted-content.ts";
+import type { ListedPicture } from "../../src/lib/pictures.ts";
 import { countWords, fieldProblems, linkProblems } from "../../src/lib/content-checks.ts";
 import { createRenderer } from "../../src/lib/markdown.ts";
+
+const isThere = (path: string) => access(path).then(() => true, () => false);
 
 export const LOCALES = ["tr", "en"] as const;
 export type Locale = (typeof LOCALES)[number];
@@ -22,6 +26,8 @@ export interface PostSource {
   /** Null for a draft that was never published. */
   publishedAt: string | null;
   revisedAt: string | null;
+  /** Null when the other fields say it: a published post was first published at its publish date, a draft never. */
+  firstPublishedAt: string | null;
   tags: string[];
   markdown: string;
   html: string;
@@ -53,11 +59,16 @@ export interface PageSource {
   body: string;
 }
 
+/** What was deleted, with what it said as JSON. */
+export type DeletedSource = Omit<Deleted, "copy" | "body"> & { body: unknown };
+
 export interface Content {
   posts: PostSource[];
   tags: TagSource[];
   topics: TopicSource[];
   pages: PageSource[];
+  pictures: ListedPicture[];
+  deleted: DeletedSource[];
 }
 
 /** Parses one post file. Throws with the file's name when its frontmatter is wrong. */
@@ -80,6 +91,7 @@ export function parsePost(source: string, locale: Locale, slug: string): Omit<Po
     image: data.image ?? null,
     publishedAt: data.pubDate ? new Date(data.pubDate).toISOString() : null,
     revisedAt: data.updatedDate ? new Date(data.updatedDate).toISOString() : null,
+    firstPublishedAt: data.firstPubDate ? new Date(data.firstPubDate).toISOString() : null,
     tags: data.tags ?? [],
     markdown: content.trim(),
     wordCount: countWords(content),
@@ -92,11 +104,12 @@ export const findProblems = ({ posts, tags }: Pick<Content, "posts" | "tags">): 
 /** `content/` is not in git: `pnpm content:export` makes it. Without it, the local site uses the sample. */
 export async function contentDir(root: string): Promise<string> {
   const own = join(root, "content");
-  return (await access(own).then(() => true, () => false)) ? own : join(root, "sample-content");
+  return (await isThere(own)) ? own : join(root, "sample-content");
 }
 
 export async function readContent(dir: string): Promise<Content> {
   const json = async (path: string) => JSON.parse(await readFile(join(dir, path), "utf8"));
+  const listIn = async (path: string) => ((await isThere(join(dir, path))) ? json(path) : []);
   const names = async (path: string, extension: string) =>
     (await readdir(join(dir, path)))
       .filter((file) => file.endsWith(extension))
@@ -115,5 +128,16 @@ export async function readContent(dir: string): Promise<Content> {
       pages.push({ locale, slug, body: JSON.stringify(await json(`pages/${locale}/${slug}.json`)) });
     }
   }
-  return { posts, pages, tags: await json("tags.json"), topics: await json("topics.json") };
+  const pictures: ListedPicture[] = await listIn("pictures.json");
+  for (const { address } of pictures) {
+    if (!(await isThere(join(dir, address)))) throw new Error(`content${address} is missing`);
+  }
+  return {
+    posts,
+    pages,
+    tags: await json("tags.json"),
+    topics: await json("topics.json"),
+    pictures,
+    deleted: await listIn("deleted.json"),
+  };
 }

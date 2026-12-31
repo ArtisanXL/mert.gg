@@ -3,13 +3,15 @@
  *
  *   pnpm content:export --remote   from the live database
  *   pnpm content:export            from the local database
- *   --force     replace the posts and pages already in `content/`
+ *   --force     replace what an earlier export left in `content/`
  */
 import { spawnSync } from "node:child_process";
-import { access, mkdir, rm, writeFile } from "node:fs/promises";
+import { access, cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import config from "../cloudflare.config.ts";
+import { getObject, storedKeys } from "./lib/bucket.ts";
 import { QUERIES, type RawResult, toFiles, toRows, type Tables } from "./lib/files.ts";
 
 const { values: options } = parseArgs({
@@ -42,10 +44,27 @@ function query(sql: string) {
 const tables = Object.fromEntries(Object.entries(QUERIES).map(([name, sql]) => [name, query(sql)])) as Tables;
 if (tables.posts.length === 0) throw new Error("There are no posts in this database, nothing was written.");
 
-// `content/drafts/` is never imported, so it stays.
-for (const folder of ["posts", "pages"]) await rm(join(content, folder), { recursive: true, force: true });
-for (const [path, text] of toFiles(tables)) {
-  await mkdir(dirname(join(content, path)), { recursive: true });
-  await writeFile(join(content, path), text);
+const keyOf = (picture: { address?: unknown }) => String(picture.address).slice(1);
+const stored = tables.pictures.length > 0 ? storedKeys({ prefix: "pictures/", remote: options.remote }) : new Set<string>();
+const lost = tables.pictures.filter((picture) => !stored.has(keyOf(picture)));
+const pictures = tables.pictures.filter((picture) => stored.has(keyOf(picture)));
+
+const folder = await mkdtemp(join(tmpdir(), "content-"));
+try {
+  for (const [path, text] of toFiles({ ...tables, pictures })) {
+    await mkdir(dirname(join(folder, path)), { recursive: true });
+    await writeFile(join(folder, path), text);
+  }
+  if (pictures.length > 0) await mkdir(join(folder, "pictures"));
+  for (const picture of pictures) await writeFile(join(folder, keyOf(picture)), getObject(keyOf(picture), options));
+
+  // `content/drafts/` is never imported, so it stays.
+  for (const name of ["posts", "pages", "pictures", "pictures.json", "deleted.json"]) {
+    await rm(join(content, name), { recursive: true, force: true });
+  }
+  await cp(folder, content, { recursive: true });
+} finally {
+  await rm(folder, { recursive: true, force: true });
 }
-console.log(`${tables.posts.length} posts and ${tables.pages.length} pages written to content/ from the ${options.remote ? "live" : "local"} database.`);
+for (const picture of lost) console.error(`${picture.address} has no file in the bucket, so it is not in the backup.`);
+console.log(`${tables.posts.length} posts and ${tables.pages.length} pages, ${pictures.length} pictures and ${tables.deleted.length} deleted written to content/ from the ${options.remote ? "live" : "local"} database.`);
