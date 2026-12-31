@@ -6,10 +6,10 @@ export default {
   async fetch(request, env, ctx) {
     if (!isMcpHost(new URL(request.url).hostname, import.meta.env.DEV)) return astro.fetch(request, env, ctx);
     try {
-      const [{ handleMcp }, { postSaver }] = await Promise.all([import("./mcp/index.ts"), import("./lib/save-post-worker.ts")]);
+      const { handleMcp } = await import("./mcp/index.ts");
       return await handleMcp(request, {
         db: env.DB,
-        saver: postSaver(env),
+        loadSaver: async () => (await import("./lib/save-post-worker.ts")).postSaver(env),
         site: (page) => astro.fetch(page, env, ctx),
       });
     } catch (error) {
