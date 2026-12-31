@@ -6,7 +6,7 @@ import { SITE } from "~/consts";
 import { isPicturePath, type Pictures } from "~/lib/pictures";
 import type { PostSaver } from "~/lib/save-post";
 import type { FetchElsewhere } from "./fetch-picture.ts";
-import { previewedPath } from "./preview.ts";
+import { isOutdated, toPreview } from "./preview.ts";
 import { createServer } from "./server.ts";
 
 /** The build puts the values in place of these, see `astro.config.mjs`. */
@@ -51,11 +51,14 @@ export async function handleMcp(
 ): Promise<Response> {
   if (!dev && !(await isSignedIn(request, access, keys))) return refuse(403, "Forbidden");
   const url = new URL(request.url);
-  const previewed = previewedPath(url.pathname);
+  const preview = toPreview(url);
   const reads = ["GET", "HEAD"].includes(request.method);
   if (reads && isPicturePath(url.pathname)) return uncached(await services.pictures.serve(request));
-  if (previewed && reads) {
-    return uncached(await site(new Request(new URL(previewed, url), request)));
+  if (preview && reads) {
+    const response = await site(new Request(new URL(preview.path, url), request));
+    if (!(await isOutdated(services.db, preview))) return uncached(response);
+    await response.body?.cancel();
+    return refuse(410, "The draft has changed since this preview was made. Ask Claude for a new one.");
   }
   if (url.pathname !== "/") {
     if (dev || request.method !== "GET") return refuse(404, "Not found");

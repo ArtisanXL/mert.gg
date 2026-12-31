@@ -33,7 +33,7 @@ describe("parsePost", () => {
 });
 
 it("highlights code for both themes", async () => {
-  const html = await (await createRenderer())('```js\nconst a = "b";\n```');
+  const { html } = await (await createRenderer())('```js\nconst a = "b";\n```');
   expect(html).toContain("astro-code-themes github-light github-dark");
   expect(html).toContain("--shiki-dark:");
 });

@@ -2,7 +2,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { handleMcp, type McpServices } from "./index.ts";
-import { createRenderer } from "~/lib/markdown";
+import { createRenderer, type Render } from "~/lib/markdown";
 import { createPostSaver } from "~/lib/save-post";
 import { cleanWebp } from "~/lib/picture-files";
 import { createPictures } from "~/lib/pictures";
@@ -28,7 +28,7 @@ function identity({
   return token.sign(key);
 }
 
-async function sampleServices(render = async (markdown: string) => `<p>${markdown}</p>`): Promise<McpServices> {
+async function sampleServices(render: Render = async (markdown) => ({ html: `<p>${markdown}</p>`, rawHtml: [] })): Promise<McpServices> {
   const db = await sampleDatabase();
   return {
     db,
@@ -537,7 +537,7 @@ describe("changing what readers see", () => {
     const { value } = await use("propose_post_change", { ...post, revision: 1, changes: { status: "published" } });
     expect(value).toMatchObject({
       difference: { status: { from: "draft", to: "published" } },
-      preview: "https://mcp.mert.gg/preview/en/sample-draft/",
+      preview: "https://mcp.mert.gg/preview/en/sample-draft/?revision=1",
       reminder: "en/sample-draft has no counterpart in tr.",
     });
     expect((await use("get_post", post)).value).toMatchObject({ status: "draft", revision: 1 });
@@ -546,6 +546,43 @@ describe("changing what readers see", () => {
     });
     expect((await use("get_post", post)).value).toMatchObject({ status: "published", revision: 2 });
     expect(await use("apply_proposal", { proposal: value.proposal })).toMatchObject({ isError: true, value: expect.stringContaining("already applied") });
+  });
+
+  it("shows all that readers would get from a draft before it is published", async () => {
+    services = await sampleServices(await createRenderer());
+    const markdown = [
+      "[Docs](https://example.com/a?b=1&c=2), [again](https://example.com/a?b=1&c=2), [mine](/en/blog/sample-post/) and `<a href=\"https://code.example\">`.",
+      '![A "quoted" <a href="https://alt.example">](/pictures/one.webp)',
+      "![](https://pictures.example/two.png)",
+      '<!-- note to self <a href="https://comment.example">x</a> -->',
+      '<div class="box"><a href="https://raw.example">raw</a></div>',
+    ].join("\n\n");
+    const written = { slug: "everything", title: "Everything", description: "All of it", markdown, noindex: true };
+    await use("create_draft", { en: written, tr: { ...written, slug: "her-sey", image: "/own.png" }, tags: ["performans", "edge", "laravel"] });
+    const propose = async (locale: string, slug: string) =>
+      (await use("propose_post_change", { locale, slug, revision: 1, changes: { status: "published" } })).value;
+    const tags = (await use("list_tags")).value as { slug: string; en: string }[];
+    const names = ["performans", "edge", "laravel"].map((slug) => tags.find((tag) => tag.slug === slug)!.en);
+    expect((await propose("en", "everything")).readersGet).toEqual({
+      title: "Everything",
+      description: "All of it",
+      tags: names,
+      counterpart: { address: "tr/her-sey", status: "draft" },
+      shareImage: { drawnWith: { title: "Everything", tags: names.slice(0, 2) } },
+      pictures: [
+        { address: "/pictures/one.webp", description: 'A "quoted" <a href="https://alt.example">' },
+        { address: "https://pictures.example/two.png", description: null },
+      ],
+      linksToOtherSites: ["https://example.com/a?b=1&c=2", "https://raw.example/"],
+      rawHtml: ['<!-- note to self <a href="https://comment.example">x</a> -->', '<div class="box"><a href="https://raw.example">raw</a></div>'],
+      canonical: null,
+      noindex: true,
+    });
+    expect((await propose("tr", "her-sey")).readersGet.shareImage).toEqual({ address: "/own.png" });
+  });
+
+  it("tells Claude to show all of it to the owner", () => {
+    expect(client.getInstructions()).toMatch(/readersGet.*Show the owner all of it: the title, description, tags, counterpart, share image, every picture.*every link to another site, any raw HTML.*preview address/);
   });
 
   it("lists the previous copies of one thing", async () => {
@@ -621,6 +658,30 @@ describe("preview", () => {
     expect(response.headers.get("Cache-Control")).toBe("no-store");
     expect(response.headers.get("Cloudflare-CDN-Cache-Control")).toBe("no-store");
     expect(response.headers.get("Cache-Tag")).toBeNull();
+  });
+
+  it("of one revision stops working when the draft changes", async () => {
+    services = await sampleServices();
+    const headers = { "Cf-Access-Jwt-Assertion": await identity() };
+    const post = { locale: "en", slug: "sample-draft" };
+    const { value } = await use("propose_post_change", { ...post, revision: 1, changes: { status: "published" } });
+    const { pathname, search } = new URL(value.preview);
+    const response = await open(pathname + search, { headers });
+    expect([response.status, response.headers.get("Cache-Control")]).toEqual([200, "no-store"]);
+    expect(await response.text()).toBe("Site: https://mcp.mert.gg/en/blog/sample-draft/");
+
+    const page = vi.mocked(services.site).getMockImplementation()!;
+    vi.mocked(services.site).mockImplementationOnce(async (request) => {
+      await use("edit_draft", { ...post, revision: 1, changes: { title: "Changed" } });
+      return page(request);
+    });
+    for (const moment of ["while the page is made", "afterwards"]) {
+      const refused = await open(pathname + search, { headers });
+      expect([refused.status, refused.headers.get("Cache-Control")], moment).toEqual([410, "no-store"]);
+      expect(await refused.text(), moment).toContain("has changed");
+    }
+    expect((await open(pathname, { headers })).status).toBe(200);
+    expect((await open(`${pathname}?revision=`, { headers })).status).toBe(410);
   });
 
   it("needs the sign-in, and shows nothing but posts", async () => {

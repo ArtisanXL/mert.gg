@@ -17,7 +17,7 @@ beforeEach(async () => {
   db = await sampleDatabase();
   time = TODAY;
   tools = {
-    render: vi.fn(async (markdown: string) => `<p>${markdown}</p>`),
+    render: vi.fn(async (markdown: string) => ({ html: `<p>${markdown}</p>`, rawHtml: [] })),
     draw: vi.fn(async () => new Uint8Array([1])),
     clearPages: vi.fn(async () => {}),
     put: vi.fn(async () => {}),
@@ -93,7 +93,7 @@ describe("a change", () => {
     tools.render.mockImplementation(async (markdown: string) => {
       if (tools.render.mock.calls.length === 2) bothRead();
       await together;
-      return markdown;
+      return { html: markdown, rawHtml: [] };
     });
     const results = await Promise.allSettled([
       saver.change(post, { title: "A", tags: ["edge"] }, typo),
