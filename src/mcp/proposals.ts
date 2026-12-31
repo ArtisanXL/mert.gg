@@ -6,10 +6,13 @@
 import { createTwoFilesPatch, OMIT_HEADERS } from "diff";
 import { type Locale, LOCALES } from "~/i18n";
 import { FEATURED_ON_HOME } from "~/lib/posts";
+import type { Rendered } from "~/lib/markdown";
+import { missingPictures, picturesInPage } from "~/lib/picture-use";
+import type { Pictures } from "~/lib/pictures";
 import {
   POST_JSON, type PostChange, type PostRef, type PostSaver, type PostState, SaveRefused, type SavedPost, type Status,
 } from "~/lib/save-post";
-import { changeText, findPage, type PageChange, type PageSlug, type PageState, type PageTexts, planPage, savePage } from "~/lib/save-page";
+import { changeText, findNewPictures, findPage, type PageChange, type PageSlug, type PageState, type PageTexts, planPage, savePage } from "~/lib/save-page";
 import { findTag, findTagById, planTag, renameTag, type TagState } from "~/lib/save-tag";
 import {
   addTopic, findTopic, type NewTopic, ORDER_SUBJECT, planNewTopic, planOrder, planTopic, saveOrder, saveTopic,
@@ -28,10 +31,10 @@ const LASTS_MINUTES = 60;
 const REFRESH_SECONDS = 15;
 
 type Stored =
-  | { kind: "post"; post: PostRef; change: PostChange; revised: boolean; counterpart?: PostRef }
+  | { kind: "post"; post: PostRef; change: PostChange; revised: boolean; counterpart?: PostRef; isReturn?: boolean }
   /** The new content, with the revision it was made from. */
   | { kind: "tag"; tag: TagState }
-  | { kind: "page"; page: PageState }
+  | { kind: "page"; page: PageState; newPictures: string[]; isReturn?: boolean }
   | { kind: "topic"; topic: TopicState }
   | { kind: "new topic"; topic: NewTopic }
   | { kind: "topic order"; before: string[]; after: string[] }
@@ -46,7 +49,7 @@ export type Applied =
   | { kind: "post"; post: SavedPost }
   | AppliedDeletion
   | ({ kind: "tag"; tag: string } & Awaited<ReturnType<PostSaver["tagRenamed"]>>)
-  | { kind: "page"; page: PageSlug; pageCache: SavedPost["pageCache"] }
+  | { kind: "page"; page: PageSlug; pageCache: SavedPost["pageCache"]; missingPictures?: string[] }
   | { kind: "topic"; topic: string; pageCache: SavedPost["pageCache"] }
   | { kind: "topic order"; order: string[]; pageCache: SavedPost["pageCache"] }
   | { kind: "refresh"; refreshed: number; failed: string[]; left: number; pageCache: SavedPost["pageCache"]; next?: string };
@@ -80,6 +83,8 @@ const changedFields = (before: Record<string, unknown>, after: Record<string, un
     return same(was, is) ? [] : [key];
   });
 
+const gone = (pictures: string[] = []) => (pictures.length > 0 ? { missingPictures: pictures } : {});
+
 const textDifference = (before: string, after: string) =>
   createTwoFilesPatch("", "", `${before}\n`, `${after}\n`, "", "", { context: 2, headerOptions: OMIT_HEADERS });
 
@@ -101,10 +106,10 @@ function fieldDifference(before: PostState, after: PostState): Record<string, un
 export function createProposals(
   db: D1Database,
   loadSaver: () => Promise<PostSaver>,
-  fetchElsewhere: FetchElsewhere,
+  { pictures, fetchElsewhere }: { pictures: Pictures; fetchElsewhere: FetchElsewhere },
   now = () => new Date(),
 ) {
-  const deleting = createDeleting(db, loadSaver);
+  const deleting = createDeleting(db, loadSaver, pictures);
 
   async function store(change: Stored): Promise<{ proposal: string; expires: string }> {
     const id = crypto.randomUUID();
@@ -186,8 +191,7 @@ export function createProposals(
   }
 
   /** Everything that would go out, and what looks wrong with it. */
-  async function beforePublishing(post: PostState, saver: PostSaver, counterpart: Counterpart | null) {
-    const rendered = await saver.render(post.markdown);
+  async function beforePublishing(post: PostState, rendered: Rendered, counterpart: Counterpart | null) {
     return {
       readersGet: await whatReadersGet(db, post, rendered, counterpart),
       checks: await checkBeforePublishing(db, [{ post, html: rendered.html, counterpart }], fetchElsewhere),
@@ -195,9 +199,9 @@ export function createProposals(
   }
 
   async function proposePost(proposed: Extract<Stored, { kind: "post" }>) {
-    const { post, change, revised, counterpart } = proposed;
-    const saver = await loadSaver();
-    const { before, after, drawAgain } = await saver.planChange(post, change, { revised });
+    const { post, change, revised, counterpart, isReturn } = proposed;
+    const plan = await (await loadSaver()).planChange(post, change, { revised, isReturn });
+    const { before, after, drawAgain, rendered } = plan;
     const publishes = before.status === "draft" && after.status === "published";
     const unseen = PREVIEWED_FIELDS.filter((field) => !same(before[field], after[field]));
     if (publishes && unseen.length > 0) {
@@ -227,8 +231,9 @@ export function createProposals(
       revisedDate:
         after.revisedAt === null ? "none" : before.revisedAt === after.revisedAt ? `stays ${after.revisedAt}` : "moves to when this is applied",
       shareImage: drawAgain ? "is drawn again" : "stays",
+      ...gone(plan.missingPictures),
       ...(await homePage(post.id, before, after)),
-      ...(publishes ? await beforePublishing(after, saver, linked) : {}),
+      ...(publishes ? await beforePublishing(after, rendered, linked) : {}),
       ...(publishes && before.firstPublishedAt
         ? { sinceLastPublished: await sinceLastPublished(post.id, after, linked?.address ?? null) }
         : {}),
@@ -256,14 +261,20 @@ export function createProposals(
     };
   }
 
-  async function proposePage(before: PageState, texts: PageTexts) {
+  async function proposePage(before: PageState, texts: PageTexts, { isReturn }: { isReturn: boolean }) {
     const after = planPage(before, texts);
+    const newPictures = isReturn ? [] : await findNewPictures(db, before, after);
     const lines = (text: unknown) => JSON.stringify(text, null, 2);
     const difference = Object.fromEntries(
       LOCALES.filter((locale) => !same(before.texts[locale], after.texts[locale]))
         .map((locale) => [locale, textDifference(lines(before.texts[locale]), lines(after.texts[locale]))]),
     );
-    return { ...(await store({ kind: "page", page: after })), page: before.slug, difference };
+    return {
+      ...(await store({ kind: "page", page: after, newPictures, isReturn })),
+      page: before.slug,
+      difference,
+      ...(isReturn ? gone(await missingPictures(db, picturesInPage(after))) : {}),
+    };
   }
 
   async function proposeOrder(after: string[]) {
@@ -366,7 +377,7 @@ export function createProposals(
 
     async page(slug: PageSlug, changes: Partial<Record<Locale, PageChange[]>>) {
       const page = await findPage(db, slug);
-      return proposePage(page, { tr: changeText(page.texts.tr, changes.tr ?? []), en: changeText(page.texts.en, changes.en ?? []) });
+      return proposePage(page, { tr: changeText(page.texts.tr, changes.tr ?? []), en: changeText(page.texts.en, changes.en ?? []) }, { isReturn: false });
     },
 
     topic: async (slug: string, change: TopicChange) => proposeTopic(await findTopic(db, slug), change),
@@ -418,7 +429,7 @@ export function createProposals(
         if (!tag) throw deletedSince("tag");
         return proposeTag(tag, { tr, en });
       }
-      if (copy?.kind === "page") return proposePage(await findPage(db, copy.subject as PageSlug), JSON.parse(copy.body) as PageTexts);
+      if (copy?.kind === "page") return proposePage(await findPage(db, copy.subject as PageSlug), JSON.parse(copy.body) as PageTexts, { isReturn: true });
       if (copy?.kind === "topic" && copy.subject === ORDER_SUBJECT) {
         const { order } = JSON.parse(copy.body) as { order: string[] };
         const topics = await topicOrder(db);
@@ -435,7 +446,7 @@ export function createProposals(
       if (revision === null) throw deletedSince("post");
       const body = JSON.parse(copy.body) as PostState;
       const change: PostChange = Object.fromEntries(RETURNED_FIELDS.map((field) => [field, body[field]]));
-      return proposePost({ kind: "post", post: { id, revision }, change, revised: !typo });
+      return proposePost({ kind: "post", post: { id, revision }, change, revised: !typo, isReturn: true });
     },
 
     async copiesOfPost(address: PostAddress) {
@@ -469,7 +480,10 @@ export function createProposals(
       const saver = await loadSaver();
       if (change.kind === "refresh") return refresh(id, change.posts, saver);
       const alongside = [db.prepare("UPDATE proposals SET applied_at = ?2 WHERE id = ?1").bind(id, now().toISOString())];
-      if (change.kind === "delete post" || change.kind === "delete tag" || change.kind === "delete topic") {
+      if (
+        change.kind === "delete post" || change.kind === "delete tag" || change.kind === "delete topic" ||
+        change.kind === "delete picture"
+      ) {
         return deleting.apply(change, alongside);
       }
       if (change.kind === "bring back topic") {
@@ -480,8 +494,12 @@ export function createProposals(
         return { kind: "tag", tag: change.tag.slug, ...(await saver.tagRenamed(change.tag.id)) };
       }
       if (change.kind === "page") {
-        await savePage(db, change.page, alongside);
-        return { kind: "page", page: change.page.slug, pageCache: await saver.clearPages() };
+        const { page, newPictures, isReturn } = change;
+        await savePage(db, page, { newPictures, alongside });
+        return {
+          kind: "page", page: page.slug, pageCache: await saver.clearPages(),
+          ...(isReturn ? gone(await missingPictures(db, picturesInPage(page))) : {}),
+        };
       }
       if (change.kind === "topic order") {
         await saveOrder(db, change, alongside);
@@ -492,8 +510,8 @@ export function createProposals(
         else await addTopic(db, change.topic, alongside);
         return { kind: "topic", topic: change.topic.slug, pageCache: await saver.clearPages() };
       }
-      const { post, change: fields, revised, counterpart } = change;
-      return { kind: "post", post: await saver.change(post, fields, { revised, counterpart, alongside }) };
+      const { post, change: fields, revised, counterpart, isReturn } = change;
+      return { kind: "post", post: await saver.change(post, fields, { revised, isReturn, counterpart, alongside }) };
     },
   };
 }

@@ -1,7 +1,7 @@
 /** Looks for what is wrong with posts before they are published. It only tells: the owner decides. */
 import { LOCALES } from "~/i18n";
 import { type Address, isOnSite, readFormattedText } from "~/lib/formatted-text";
-import { isPicturePath } from "~/lib/pictures";
+import { isPicturePath } from "~/lib/picture-use";
 import { getPostUrl } from "~/lib/posts";
 import type { PostState } from "~/lib/save-post";
 import { type FetchElsewhere, REDIRECTS } from "./fetch-picture.ts";
@@ -51,7 +51,7 @@ async function readSite(db: D1Database, posts: PostState[]): Promise<(url: URL) 
     db.prepare(
       `SELECT '/' || locale || '/topics/' || topic_slug || '/' AS address FROM topic_texts
        UNION ALL SELECT '/' || locale || '/' || iif(slug = 'home', '', slug || '/') FROM pages
-       UNION ALL SELECT address FROM pictures`,
+       UNION ALL SELECT address FROM pictures WHERE deleting_since IS NULL`,
     ),
   ]);
   const isThere = new Set([

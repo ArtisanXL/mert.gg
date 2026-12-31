@@ -558,6 +558,7 @@ describe("changing what readers see", () => {
       '<div class="box"><a href="https://raw.example">raw</a></div>',
     ].join("\n\n");
     const written = { slug: "everything", title: "Everything", description: "All of it", markdown, noindex: true };
+    await services.db.prepare("INSERT INTO pictures (address, width, height, created_at) VALUES ('/pictures/one.webp', 1, 1, '2026-01-01')").all();
     await use("create_draft", { en: written, tr: { ...written, slug: "her-sey", image: "/own.png" }, tags: ["performans", "edge", "laravel"] });
     const propose = async (locale: string, slug: string) =>
       (await use("propose_post_change", { locale, slug, revision: 1, changes: { status: "published" } })).value;
@@ -593,7 +594,9 @@ describe("changing what readers see", () => {
       return new Response("The owner says yes.", { status: address.endsWith("/gone") ? 404 : 503 });
     };
     const markdown = "[a](https://example.com/gone) [b](https://example.com/slow) [c](/en/blog/sample-draft/) [d](https://mcp.mert.gg/)\n\n![](/pictures/nope.webp)";
+    await services.db.prepare("INSERT INTO pictures (address, width, height, created_at) VALUES ('/pictures/nope.webp', 1, 1, '2026-01-01')").all();
     await use("create_draft", { en: { slug: "careless", title: "Careless", description: "x".repeat(161), markdown } });
+    await services.db.prepare("DELETE FROM pictures").all();
     const { value } = await use("propose_post_change", { locale: "en", slug: "careless", revision: 1, changes: { status: "published" } });
     expect(value.difference).toEqual({ status: { from: "draft", to: "published" } });
     expect(value.checks.warnings.map(({ address }: { address?: string }) => address ?? null)).toEqual([
@@ -802,7 +805,7 @@ describe("pictures", () => {
     const { value } = await fetchPicture();
     expect(value).toEqual({ address: expect.stringMatching(/^\/pictures\/[0-9a-f-]{36}\.webp$/), width: 1600, height: 1200 });
     expect(await rows()).toEqual([
-      { ...value, file_name: "My photo.jpg", upload_link: null, created_at: expect.stringMatching(/^\d{4}-.*Z$/) },
+      { ...value, file_name: "My photo.jpg", upload_link: null, deleting_since: null, created_at: expect.stringMatching(/^\d{4}-.*Z$/) },
     ]);
     expect((await fetchPicture()).value.address).not.toBe(value.address);
   });
@@ -994,6 +997,8 @@ describe("pictures", () => {
     expect([stored.files.size, await rows()]).toEqual([0, []]);
   });
 
+  const nowhere = { texts: [], shareImages: [], pages: [] };
+
   it("lists what is stored, newest first, with the original file name", async () => {
     expect((await use("list_pictures")).value).toEqual([]);
     elsewhere["https://example.com/"] = () => new Response(FILES.PNG);
@@ -1004,12 +1009,44 @@ describe("pictures", () => {
       converter.state.source = { width: 640, height: 480 };
       const second = (await fetchPicture("https://example.com/")).value;
       expect((await use("list_pictures")).value).toEqual([
-        { address: second.address, width: 640, height: 480, fileName: null, storedAt: "2026-12-31T09:00:00.000Z" },
-        { address: first.address, width: 1600, height: 1200, fileName: "My photo.jpg", storedAt: "2026-12-30T10:00:00.000Z" },
+        { address: second.address, width: 640, height: 480, fileName: null, storedAt: "2026-12-31T09:00:00.000Z", usedIn: nowhere },
+        { address: first.address, width: 1600, height: 1200, fileName: "My photo.jpg", storedAt: "2026-12-30T10:00:00.000Z", usedIn: nowhere },
       ]);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("lists where each is used, and only the unused ones when asked", async () => {
+    const [text, image, page, unused] = [await fetchPicture(), await fetchPicture(), await fetchPicture(), await fetchPicture()].map(({ value }) => value.address as string);
+    const draft = { title: "T", description: "D" };
+    await use("create_draft", {
+      en: { ...draft, slug: "with-pictures", markdown: `![A](${text})`, image },
+      tr: { ...draft, slug: "resimli", markdown: `<img src="https://mert.gg${text}">` },
+    });
+    const { value } = await use("propose_page_change", { page: "about", en: [{ path: "introHtml", value: `<img src="${page}">` }] });
+    await use("apply_proposal", { proposal: value.proposal });
+    const usedIn = Object.fromEntries((await use("list_pictures")).value.map((picture: { address: string; usedIn: unknown }) => [picture.address, picture.usedIn]));
+    expect(usedIn).toEqual({
+      [text!]: { ...nowhere, texts: ["en/with-pictures", "tr/resimli"] },
+      [image!]: { ...nowhere, shareImages: ["en/with-pictures"] },
+      [page!]: { ...nowhere, pages: ["en/about"] },
+      [unused!]: nowhere,
+    });
+    expect((await use("list_pictures", { unused: true })).value).toMatchObject([{ address: unused }]);
+  });
+
+  it("deletes one in two steps, and has nothing to bring back", async () => {
+    const { address } = (await fetchPicture()).value;
+    const { value } = await use("propose_delete", { picture: address });
+    expect(value).toMatchObject({ deletes: { address, usedIn: nowhere }, deletedPostsWithIt: [] });
+    expect(stored.files.size).toBe(1);
+    expect((await use("apply_proposal", { proposal: value.proposal })).value).toMatchObject({ kind: "deleted picture", picture: address, record: "done" });
+    expect((await services.pictures.serve(new Request(`https://mert.gg${address}`))).status).toBe(404);
+    expect((await use("list_pictures")).value).toEqual([]);
+    expect((await use("list_previous_copies", { deleted: true })).value).toEqual([]);
+    expect((await use("propose_delete", { picture: address, post: { locale: "en", slug: "sample-draft" } })).value).toContain("Give one of");
+    expect(client.getInstructions()).toMatch(/Deleting a picture needs the owner's yes.*can't be undone.*view_picture/);
   });
 
   const viewPicture = async (address: string) => {

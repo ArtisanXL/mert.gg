@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Locale } from "~/i18n";
+import { createPictures, type Pictures } from "~/lib/pictures";
 import { createPostSaver, type PostSaver, type SavedPost } from "~/lib/save-post";
 import { addTag } from "~/lib/save-tag";
 import { createStore } from "~/lib/store";
 import { sampleDatabase } from "~/lib/test-database";
+import { fakeBucket, fakeImages, FILES } from "~/lib/test-pictures";
 import { getPost } from "./content.ts";
 import { createDeleting } from "./deleting.ts";
 import { createProposals } from "./proposals.ts";
@@ -18,6 +20,8 @@ let time: Date;
 let saver: PostSaver;
 let proposals: ReturnType<typeof createProposals>;
 let deleting: ReturnType<typeof createDeleting>;
+let pictures: Pictures;
+let stored: ReturnType<typeof fakeBucket>;
 const draw = vi.fn(async (_: unknown) => new Uint8Array([1]));
 const put = vi.fn();
 const remove = vi.fn(async (_: unknown) => {});
@@ -29,8 +33,10 @@ beforeEach(async () => {
   time = START;
   const now = () => time;
   saver = createPostSaver({ db, images: { put, delete: remove }, render: async (markdown) => ({ html: `<p>${markdown}</p>`, rawHtml: [] }), draw, clearPages, now });
-  proposals = createProposals(db, async () => saver, async () => new Response(), now);
-  deleting = createDeleting(db, async () => saver);
+  stored = fakeBucket();
+  pictures = createPictures({ db, bucket: stored.bucket, images: fakeImages({ width: 10, height: 10 }).images });
+  proposals = createProposals(db, async () => saver, { pictures, fetchElsewhere: async () => new Response() }, now);
+  deleting = createDeleting(db, async () => saver, pictures);
 });
 
 const row = (slug: string) => db.prepare("SELECT * FROM posts WHERE slug = ?").bind(slug).first<Record<string, unknown>>();
@@ -706,6 +712,216 @@ describe("deleting and bringing back a draft", () => {
     const results = await Promise.allSettled([deleting.bringBack(copy), deleting.bringBack(copy)]);
     expect(results.map(({ status }) => status).sort()).toEqual(["fulfilled", "rejected"]);
     expect(await row("mine")).toMatchObject({ revision: 2 });
+  });
+});
+
+describe("pictures", () => {
+  const NOWHERE = "/pictures/00000000-0000-4000-8000-000000000000.webp";
+  const store = async () => (await pictures.add(new Blob([FILES.JPEG]).stream(), { fileName: "a.jpg" })).address;
+  const shows = (address: string) => `![What it says](${address}) <img src="${address}">`;
+  const draftWith = async (slug: string, fields: { markdown?: string; image?: string }) =>
+    (await saver.createDrafts([{ locale: "en", draft: { slug, title: slug, description: "D", markdown: "M", ...fields } }]))[0]!;
+  const introOf = (introHtml: string) => proposals.page("about", { en: [{ path: "introHtml", value: introHtml }] });
+  const propose = (picture: string) => proposals.deletion({ picture });
+  const listed = async (address: string) => (await pictures.list()).find((picture) => picture.address === address);
+  /** Runs once, just before the next batch, as when both happen at the same time. */
+  const beforeBatch = (action: () => Promise<unknown>) => {
+    const real = db.batch.bind(db);
+    db.batch = (async (statements: D1PreparedStatement[]) => {
+      db.batch = real;
+      await action();
+      return real(statements);
+    }) as typeof db.batch;
+  };
+
+  describe("named in a save", () => {
+    it("have to be there, in a new draft, an edit, a share image and a page", async () => {
+      for (const address of [NOWHERE, "/pictures/made-up.png", `https://mert.gg${NOWHERE}`]) {
+        const before = await everything();
+        const reason = "no stored picture at";
+        await expect(draftWith("new", { markdown: shows(address) }), address).rejects.toThrow(reason);
+        await expect(draftWith("new", { image: address }), address).rejects.toThrow(reason);
+        await expect(post("sample-post", { markdown: shows(address) }), address).rejects.toThrow(reason);
+        await expect(introOf(`<img src='${address}'>`), address).rejects.toThrow(reason);
+        expect(await everything(), address).toBe(before);
+      }
+      const address = await store();
+      await draftWith("new", { markdown: shows(address), image: address });
+      await proposals.apply((await introOf(shows(address))).proposal);
+    });
+
+    it("are found in a page however it writes them", async () => {
+      for (const written of ["../../pictures/made-up.png", "\n/pictures/made-up.png", `https://mert.gg${NOWHERE}`]) {
+        await expect(introOf(`<img alt="" src="${written}">`), written).rejects.toThrow("no stored picture at");
+      }
+      await expect(introOf(`One\n${NOWHERE}`)).rejects.toThrow("no stored picture at");
+      await expect(introOf(`<img srcset="/x.png 1x, ${NOWHERE} 2x">`)).rejects.toThrow("no stored picture at");
+      await introOf(`See ${await store()}.`);
+    });
+
+    it("on other sites are not ours to check", async () => {
+      await draftWith("new", { markdown: shows(`https://example.com${NOWHERE}`), image: `https://example.com${NOWHERE}` });
+      await proposals.apply((await introOf(shows(`https://example.com${NOWHERE}`))).proposal);
+    });
+
+    it("are checked again in the batch, and one that is being deleted is not there", async () => {
+      stored.bucket.delete = async () => {
+        throw new Error("no");
+      };
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const draft = await draftWith("mine", {});
+      const saves: Record<string, (address: string) => Promise<unknown>> = {
+        create: (address) => draftWith("new", { markdown: shows(address) }),
+        edit: (address) => saver.change(draft, { markdown: shows(address) }, { revised: false }),
+      };
+      for (const name of ["create", "edit"]) {
+        const address = await store();
+        const { proposal } = await propose(address);
+        beforeBatch(() => proposals.apply(proposal));
+        await expect(saves[name]!(address), name).rejects.toThrow("is being deleted");
+        await expect(saves[name]!(address), name).rejects.toThrow("is being deleted");
+      }
+      const address = await store();
+      const { proposal } = await introOf(shows(address));
+      await proposals.apply((await propose(address)).proposal);
+      await expect(proposals.apply(proposal)).rejects.toThrow("is being deleted");
+      await expect(introOf(shows(address))).rejects.toThrow("is being deleted");
+    });
+
+    it("may be missing when the post or page named them before", async () => {
+      const draft = await draftWith("mine", {});
+      await db.prepare("UPDATE posts SET content_md = ?1, content_html = ?1 WHERE id = ?2").bind(shows(NOWHERE), draft.id).all();
+      await saver.change(draft, { title: "Better" }, { revised: false });
+      await db.prepare("UPDATE pages SET body = json_set(body, '$.introHtml', ?1) WHERE slug = 'about'").bind(shows(NOWHERE)).all();
+      await proposals.apply((await proposals.page("about", { en: [{ path: "eyebrow", value: "/me" }] })).proposal);
+    });
+
+    it("may be missing in a return and when a draft is brought back, which name them", async () => {
+      const address = await store();
+      const draft = await draftWith("mine", { markdown: shows(address) });
+      await saver.change(draft, { markdown: "Without" }, { revised: false });
+      const { copy: lost } = (await proposals.apply((await proposals.deletion({ post: { locale: "en", slug: "mine" } })).proposal)) as { copy: number };
+      await deleting.bringBack(lost);
+      await proposals.apply((await introOf(shows(address))).proposal);
+      await proposals.apply((await introOf("Without")).proposal);
+      const [postCopy] = (await proposals.copiesOfPost({ locale: "en", slug: "mine" })).slice(-1);
+      const [pageCopy] = await proposals.copiesOfPage("about");
+
+      const early = await proposals.returnTo(postCopy!.copy, rewrite);
+      expect(early).not.toHaveProperty("missingPictures");
+      await proposals.apply((await propose(address)).proposal);
+      expect(await proposals.apply(early.proposal)).toMatchObject({ post: { missingPictures: [address] } });
+      const page = await proposals.returnTo(pageCopy!.copy, rewrite);
+      expect(page).toMatchObject({ missingPictures: [address] });
+      expect(await proposals.apply(page.proposal)).toMatchObject({ kind: "page", missingPictures: [address] });
+
+      const { copy } = (await proposals.apply((await proposals.deletion({ post: { locale: "en", slug: "mine" } })).proposal)) as { copy: number };
+      expect(await deleting.bringBack(copy)).toMatchObject({ post: { missingPictures: [address] } });
+    });
+  });
+
+  describe("deleting one", () => {
+    it("removes the file, the cached copies and the row, in that order", async () => {
+      const address = await store();
+      const { proposal } = await propose(address);
+      expect([stored.files.size, await listed(address)]).toMatchObject([1, { address }]);
+      const file = vi.spyOn(stored.bucket, "delete");
+      clearPages.mockImplementationOnce(async () => {
+        expect(stored.files.size).toBe(0);
+        expect(await listed(address)).toMatchObject({ beingDeleted: true });
+      });
+      expect(await proposals.apply(proposal)).toEqual({ kind: "deleted picture", picture: address, file: "done", pageCache: "done", record: "done" });
+      expect(file).toHaveBeenCalledOnce();
+      expect(clearPages).toHaveBeenCalledOnce();
+      expect(await listed(address)).toBeUndefined();
+      await expect(proposals.apply(proposal)).rejects.toThrow("already applied");
+      await expect(propose(address)).rejects.toThrow("no stored picture");
+      expect(await deleting.list()).toEqual([]);
+    });
+
+    it("is refused while a post, a draft or a page uses it, also when that is since the proposal", async () => {
+      const uses: Record<string, (address: string) => Promise<unknown>> = {
+        "en/in-text \\(text\\)": (address) => draftWith("in-text", { markdown: shows(address) }),
+        "en/as-image \\(share image\\)": (address) => draftWith("as-image", { image: address }),
+        "en/readable \\(text\\)": async (address) =>
+          saver.change(await draftWith("readable", { markdown: shows(address) }), { status: "published" }, { revised: false }),
+        "en/no-slash \\(share image\\)": (address) => draftWith("no-slash", { image: address.slice(1) }),
+        "en/roundabout \\(text\\)": (address) => draftWith("roundabout", { markdown: shows(address.replace("/pictures/", "/pictures/./")) }),
+        "en/about \\(page\\)": async (address) => proposals.apply((await introOf(shows(address))).proposal),
+      };
+      for (const [where, use] of Object.entries(uses)) {
+        const address = await store();
+        const { proposal } = await propose(address);
+        const early = await propose(address);
+        await use(address);
+        await expect(propose(address), where).rejects.toThrow(new RegExp(where));
+        await expect(proposals.apply(proposal), where).rejects.toThrow(new RegExp(where));
+        await expect(proposals.apply(early.proposal), where).rejects.toThrow(new RegExp(where));
+        expect((await listed(address))!.beingDeleted, where).toBeUndefined();
+      }
+      expect(stored.files.size).toBe(Object.keys(uses).length);
+    });
+
+    it("names a step that failed, and goes on with the same proposal or a new one", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      for (const again of ["the same", "a new one"]) {
+        const address = await store();
+        const { proposal } = await propose(address);
+        const next = async () => proposals.apply(again === "the same" ? proposal : (await propose(address)).proposal);
+        vi.spyOn(stored.bucket, "delete").mockRejectedValueOnce(new Error("no"));
+        clearPages.mockClear();
+        expect(await proposals.apply(proposal), again).toMatchObject({ file: "failed", pageCache: "not started", record: "not started", next: expect.any(String) });
+        expect([stored.files.size, clearPages.mock.calls.length], again).toEqual([1, 0]);
+        clearPages.mockRejectedValueOnce(new Error("no"));
+        expect(await next(), again).toMatchObject({ file: "done", pageCache: "failed", record: "not started", next: expect.any(String) });
+        expect(await listed(address), again).toMatchObject({ beingDeleted: true });
+        expect(await next(), again).toMatchObject({ file: "done", pageCache: "done", record: "done" });
+        expect(await listed(address), again).toBeUndefined();
+      }
+    });
+
+    it("is done when the last step was saved but reported an error", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const address = await store();
+      const { proposal } = await propose(address);
+      clearPages.mockImplementationOnce(async () => {
+        const real = db.batch.bind(db);
+        db.batch = (async (statements: D1PreparedStatement[]) => {
+          db.batch = real;
+          await real(statements);
+          throw new Error("Network connection lost.");
+        }) as typeof db.batch;
+      });
+      const applied = await proposals.apply(proposal);
+      expect(applied).toMatchObject({ record: "done" });
+      expect(applied).not.toHaveProperty("next");
+    });
+
+    it("goes on when the picture was named by a return after it began", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const address = await store();
+      const draft = await draftWith("mine", { markdown: shows(address) });
+      await saver.change(draft, { markdown: "Without" }, { revised: false });
+      clearPages.mockRejectedValueOnce(new Error("no"));
+      const { proposal } = await propose(address);
+      await proposals.apply(proposal);
+      const [copy] = await proposals.copiesOfPost({ locale: "en", slug: "mine" });
+      expect(await deleting.list()).toEqual([]);
+      await proposals.apply((await proposals.returnTo(copy!.copy, rewrite)).proposal);
+      expect(await pictures.list({ unused: true })).toMatchObject([{ address, beingDeleted: true }]);
+      expect(await proposals.apply(proposal)).toMatchObject({ record: "done" });
+    });
+
+    it("names deleted posts that use it, and what can't be undone", async () => {
+      const address = await store();
+      await draftWith("mine", { markdown: shows(address) });
+      const { copy } = (await proposals.apply((await proposals.deletion({ post: { locale: "en", slug: "mine" } })).proposal)) as { copy: number };
+      expect(await propose(address)).toMatchObject({
+        deletes: { address, fileName: "a.jpg" },
+        deletedPostsWithIt: [{ address: "en/mine", title: "mine", copy }],
+        note: expect.stringMatching(/can't be brought back.*for a day.*rollback.*up to a week/),
+      });
+    });
   });
 });
 

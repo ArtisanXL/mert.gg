@@ -1,9 +1,9 @@
 /** Stores the pictures that posts and pages use, and shows them. The one way for a picture to get on the site. */
 import { SITE } from "~/consts";
 import { cleanWebp, pictureType, type StillWebp } from "./picture-files.ts";
+import { IS_USED, isPicturePath, noPicture, PICTURE_FOLDER, type PictureUse, USE_JSON } from "./picture-use.ts";
 import { SaveRefused } from "./save-post.ts";
 
-const FOLDER = "/pictures/";
 const MAX_WIDTH = 1600;
 
 /** Cloudflare's limits for the Images binding. */
@@ -45,7 +45,35 @@ export interface ListedPicture extends StoredPicture {
   /** What the file was called where it came from. */
   fileName: string | null;
   storedAt: string;
+  usedIn: PictureUse;
+  /** Deleting it began and is not finished. It can't be used any more. */
+  beingDeleted?: true;
 }
+
+type Step = "done" | "failed" | "not started";
+
+/** How far deleting a picture came. A step starts only after the one before it succeeded. */
+export interface PictureDeletion {
+  file: Step;
+  pageCache: Step;
+  record: Step;
+}
+
+interface ListedRow extends StoredPicture {
+  fileName: string | null;
+  storedAt: string;
+  usedIn: string;
+  deletingSince: string | null;
+}
+
+const LISTED = `SELECT address, width, height, file_name AS fileName, created_at AS storedAt, deleting_since AS deletingSince,
+  ${USE_JSON} AS usedIn FROM pictures`;
+
+const toListed = ({ usedIn, deletingSince, ...picture }: ListedRow): ListedPicture => ({
+  ...picture,
+  usedIn: JSON.parse(usedIn) as PictureUse,
+  ...(deletingSince === null ? {} : { beingDeleted: true }),
+});
 
 export interface PictureTools {
   db: D1Database;
@@ -58,7 +86,26 @@ export type Pictures = ReturnType<typeof createPictures>;
 const refuse = (reason: string) => new SaveRefused("invalid", reason);
 const keyOf = (address: string) => address.slice(1);
 
-export const isPicturePath = (pathname: string): boolean => pathname.startsWith(FOLDER);
+const isUsed = ({ texts, shareImages, pages }: PictureUse) => texts.length + shareImages.length + pages.length > 0;
+
+function stillUsed({ address, usedIn: { texts, shareImages, pages } }: ListedPicture): SaveRefused {
+  const places = [
+    ...texts.map((post) => `${post} (text)`),
+    ...shareImages.map((post) => `${post} (share image)`),
+    ...pages.map((page) => `${page} (page)`),
+  ];
+  return refuse(`${address} is used in ${places.join(", ")}. Take it out there first.`);
+}
+
+async function succeeds(step: () => Promise<unknown>): Promise<"done" | "failed"> {
+  try {
+    await step();
+    return "done";
+  } catch (error) {
+    console.error(error);
+    return "failed";
+  }
+}
 
 async function read(body: ReadableStream<Uint8Array> | null): Promise<Uint8Array<ArrayBuffer>> {
   const parts: Uint8Array[] = [];
@@ -137,7 +184,33 @@ async function smallerCopy(images: PictureTools["images"], { bytes, width, heigh
 }
 
 export function createPictures({ db, bucket, images }: PictureTools) {
+  /** One stored picture, or a refusal when it is not there. */
+  async function find(address: string): Promise<ListedPicture> {
+    const row = await db.prepare(`${LISTED} WHERE address = ?1`).bind(address).first<ListedRow>();
+    if (!row) throw refuse(noPicture(address));
+    return toListed(row);
+  }
+
+  /** D1 can save a change and still report an error. */
+  async function isGone(address: string): Promise<boolean> {
+    try {
+      return (await db.prepare("SELECT 1 AS found FROM pictures WHERE address = ?1").bind(address).first()) === null;
+    } catch (error) {
+      console.error(error);
+      return false;
+    }
+  }
+
+  /** A picture that can be deleted: nothing uses it, or deleting it has begun. */
+  async function findUnused(address: string): Promise<ListedPicture> {
+    const picture = await find(address);
+    if (!picture.beingDeleted && isUsed(picture.usedIn)) throw stillUsed(picture);
+    return picture;
+  }
+
   return {
+    findUnused,
+
     /**
      * Converts a picture and stores it under a random name. No original is kept.
      * The row comes first and goes last, so that every file has one.
@@ -146,7 +219,7 @@ export function createPictures({ db, bucket, images }: PictureTools) {
       const original = await read(body);
       checkType(original);
       const { bytes, width, height } = await convert(images, original);
-      const address = `${FOLDER}${crypto.randomUUID()}.webp`;
+      const address = `${PICTURE_FOLDER}${crypto.randomUUID()}.webp`;
       await db
         .prepare("INSERT INTO pictures (address, width, height, file_name, created_at) VALUES (?1, ?2, ?3, ?4, ?5)")
         .bind(address, width, height, fileName, new Date().toISOString())
@@ -161,15 +234,45 @@ export function createPictures({ db, bucket, images }: PictureTools) {
       return { address, width, height };
     },
 
-    /** Every stored picture, newest first. */
-    async list(): Promise<ListedPicture[]> {
+    /** The stored pictures, newest first: all of them, or those that can be deleted. */
+    async list({ unused = false } = {}): Promise<ListedPicture[]> {
       const { results } = await db
-        .prepare(
-          `SELECT address, width, height, file_name AS fileName, created_at AS storedAt
-             FROM pictures ORDER BY created_at DESC, rowid DESC`,
-        )
-        .all<ListedPicture>();
-      return results;
+        .prepare(`${LISTED} ${unused ? `WHERE deleting_since IS NOT NULL OR NOT ${IS_USED}` : ""} ORDER BY created_at DESC, rowid DESC`)
+        .all<ListedRow>();
+      return results.map(toListed);
+    },
+
+    /**
+     * Deletes a picture for good, or goes on where an earlier call stopped. Refused while something uses it.
+     *
+     * The row goes last, so that a picture that is not gone yet stays in the list. `alongside` is saved with that.
+     */
+    async delete(
+      address: string,
+      { clearPages, alongside }: { clearPages: () => Promise<"done" | "failed" | "not needed">; alongside: D1PreparedStatement[] },
+    ): Promise<PictureDeletion> {
+      await db
+        .batch([
+          db
+            .prepare(
+              `INSERT INTO previous_copies (kind, subject, body)
+               SELECT 'post', '', NULL WHERE NOT EXISTS
+                 (SELECT 1 FROM pictures WHERE address = ?1 AND (deleting_since IS NOT NULL OR NOT ${IS_USED}))`,
+            )
+            .bind(address),
+          db
+            .prepare("UPDATE pictures SET deleting_since = coalesce(deleting_since, ?2) WHERE address = ?1")
+            .bind(address, new Date().toISOString()),
+        ])
+        .catch(async (error) => {
+          await findUnused(address);
+          throw error;
+        });
+      const file = await succeeds(() => bucket.delete(keyOf(address)));
+      if (file === "failed") return { file, pageCache: "not started", record: "not started" };
+      if ((await clearPages()) === "failed") return { file, pageCache: "failed", record: "not started" };
+      const record = await succeeds(() => db.batch([db.prepare("DELETE FROM pictures WHERE address = ?1").bind(address), ...alongside]));
+      return { file, pageCache: "done", record: record === "done" || (await isGone(address)) ? "done" : "failed" };
     },
 
     /** The WebP file of a stored picture for Claude to look at, or a smaller copy when the file is too large for an answer. */
@@ -179,7 +282,7 @@ export function createPictures({ db, bucket, images }: PictureTools) {
         .bind(address)
         .first<{ width: number; height: number }>();
       const picture = size && (await bucket.get(keyOf(address)));
-      if (!picture) throw refuse(`There is no stored picture at "${address}". See list_pictures.`);
+      if (!picture) throw refuse(noPicture(address));
       const bytes = new Uint8Array(await picture.arrayBuffer());
       if (bytes.length <= VIEW_BYTES) return { bytes, isSmaller: false };
       return { bytes: await smallerCopy(images, { bytes, ...size }), isSmaller: true };

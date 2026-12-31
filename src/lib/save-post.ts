@@ -13,6 +13,9 @@ import {
 } from "./deleted-content.ts";
 import { refuseMissingTags, tagsExistStatement } from "./known-tags.ts";
 import type { Render } from "./markdown.ts";
+import {
+  missingPictures, missingPicturesStatement, newIn, pictureProblem, picturesAreThereStatement, picturesInPost,
+} from "./picture-use.ts";
 import type { OgRenderInput } from "./share-image-drawing.ts";
 import { shareImageKey, TAGS_ON_IMAGE } from "./share-image.ts";
 
@@ -53,6 +56,8 @@ export interface SavedPost extends PostRef {
   shareImage: Outcome;
   /** The post is saved even when this failed. Readers then see the change a little later. */
   pageCache: Outcome;
+  /** Pictures that the post names and that are gone. Only after a return or a bring back, which may name them. */
+  missingPictures?: string[];
 }
 
 export interface SavingTools {
@@ -75,6 +80,11 @@ export class SaveRefused extends Error {
     super(message);
     this.reason = reason;
   }
+}
+
+export async function checkPictures(db: D1Database, addresses: string[]): Promise<void> {
+  const problem = await pictureProblem(db, addresses);
+  if (problem) throw new SaveRefused("invalid", problem);
 }
 
 /** A post as it is, or as it would be after a change. */
@@ -123,6 +133,9 @@ const fieldsOf = (post: PostFields): PostFields => ({
   canonical: post.canonical,
   image: post.image,
 });
+
+const gone = (pictures: { address: string }[]): Pick<SavedPost, "missingPictures"> =>
+  pictures.length > 0 ? { missingPictures: pictures.map(({ address }) => address) } : {};
 
 /** Leaves out what the caller didn't name, so that it doesn't replace what is there. */
 const named = <T extends object>(change: T) =>
@@ -306,13 +319,22 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
     await checkLinks(locale, post, 0);
     await checkAddress(locale, post.slug);
     const { html } = await render(post.markdown);
+    const pictures = picturesInPost({ ...post, locale, html });
+    await checkPictures(db, pictures);
     return {
       locale,
       slug: post.slug,
+      pictures,
       tags: post.tags,
       translationKey: post.translationKey,
       insert: insertStatement(locale, post, html),
-      after: [tagStatement(locale, post), tagsExistStatement(db, post.tags), oneCounterpartStatement(locale, post), addressIsFreeStatement(db, locale, post.slug)],
+      after: [
+        tagStatement(locale, post),
+        tagsExistStatement(db, post.tags),
+        oneCounterpartStatement(locale, post),
+        addressIsFreeStatement(db, locale, post.slug),
+        picturesAreThereStatement(db, pictures),
+      ],
     };
   }
 
@@ -333,9 +355,10 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
         ...linkStatements(counterpart, prepared[0]?.translationKey ?? null),
       ])
       .catch(async (error) => {
-        for (const { locale, slug, tags } of prepared) {
+        for (const { locale, slug, tags, pictures } of prepared) {
           await checkAddress(locale, slug);
           await refuseMissingTags(db, tags);
+          await checkPictures(db, pictures);
         }
         throw refusal(error, { changed: "The counterpart", taken: await takenAddress(prepared) });
       });
@@ -345,12 +368,20 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
     }));
   }
 
-  /** Checks a change and says what it would make of the post. Writes nothing. */
-  async function planChange({ id, revision }: PostRef, change: PostChange, { revised }: { revised: boolean }) {
+  /**
+   * Checks a change and says what it would make of the post. Writes nothing.
+   *
+   * `isReturn` says that the post gets back what it said before. Only then may it newly name a picture that is gone.
+   */
+  async function planChange(
+    { id, revision }: PostRef,
+    change: PostChange,
+    { revised, isReturn = false }: { revised: boolean; isReturn?: boolean },
+  ) {
     const row = await db
-      .prepare(`SELECT p.revision, ${POST_JSON} AS body FROM posts p WHERE p.id = ?1`)
+      .prepare(`SELECT p.revision, p.content_html AS html, ${POST_JSON} AS body FROM posts p WHERE p.id = ?1`)
       .bind(id)
-      .first<{ revision: number; body: string }>();
+      .first<{ revision: number; html: string; body: string }>();
     if (!row) throw new SaveRefused("missing", "There is no such post.");
     const before = JSON.parse(row.body) as PostState;
     const { locale } = before;
@@ -371,6 +402,10 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
     checkFields(post);
     await checkLinks(locale, post, id);
     if (post.slug !== before.slug) await checkAddress(locale, post.slug);
+    const rendered = await render(post.markdown);
+    const pictures = picturesInPost({ ...post, locale, html: rendered.html });
+    const newPictures = isReturn ? [] : newIn(pictures, picturesInPost({ ...before, html: row.html }));
+    await checkPictures(db, newPictures);
 
     const time = now().toISOString();
     const firstTime = status === "published" && !before.firstPublishedAt;
@@ -394,13 +429,15 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
         before.image !== null ||
         post.title !== before.title ||
         !same(shown(post), shown(before)));
-    return { before, after, drawAgain };
+    return {
+      before, after, drawAgain, rendered, pictures, newPictures,
+      ...(isReturn ? { missingPictures: await missingPictures(db, pictures) } : {}),
+    };
   }
 
   return {
     createDrafts,
     planChange,
-    render,
 
     /**
      * Changes a post, publishes it or takes it back to draft.
@@ -408,21 +445,25 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
      * `revised` says that the post now tells readers something else, and is not
      * just a corrected typo. Only then does the revised date move.
      *
+     * `isReturn` says that the post gets back what it said before, so it may name pictures that are gone.
      * `counterpart` is an existing post that gets the translation key of this one.
      * `alongside` is saved together with the change, or not at all.
      */
     async change(
       { id, revision }: PostRef,
       change: PostChange,
-      { revised, counterpart, alongside = [] }: { revised: boolean; counterpart?: PostRef; alongside?: D1PreparedStatement[] },
+      { revised, isReturn = false, counterpart, alongside = [] }:
+        { revised: boolean; isReturn?: boolean; counterpart?: PostRef; alongside?: D1PreparedStatement[] },
     ): Promise<SavedPost> {
-      const { before, after: post, drawAgain } = await planChange({ id, revision }, change, { revised });
+      const plan = await planChange({ id, revision }, change, { revised, isReturn });
+      const { before, after: post, drawAgain, rendered: { html }, pictures, newPictures } = plan;
       const { locale, status, publishedAt, revisedAt } = post;
       const address = `${locale}/${before.slug}`;
-      const { html } = await render(post.markdown);
 
-      await db
-        .batch([
+      const [missing] = await db
+        .batch<{ address: string }>([
+          missingPicturesStatement(db, pictures),
+          picturesAreThereStatement(db, newPictures),
           copyStatement({ id, revision }),
           db
             .prepare(
@@ -448,6 +489,7 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
         .catch(async (error) => {
           if (post.slug !== before.slug) await checkAddress(locale, post.slug);
           await refuseMissingTags(db, post.tags);
+          await checkPictures(db, newPictures);
           throw refusal(error, {
             changed: counterpart ? `${address} or its counterpart` : address,
             taken: `${locale}/${post.slug}`,
@@ -459,6 +501,7 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
       return {
         id, revision: revision + 1, locale, slug: post.slug, status, publishedAt, revisedAt, shareImage,
         pageCache: visible ? await clear() : "not needed",
+        ...(isReturn ? gone(missing!.results) : {}),
       };
     },
 
@@ -520,12 +563,13 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
       const { html } = await render(post.markdown);
 
       const results = await db
-        .batch<{ slug?: string }>([
+        .batch<{ slug?: string; address: string }>([
           ...takeOffListStatements(db, deleted),
           insertStatement(locale, { ...post, slug }, html, { ...post, ...ref }),
           tagStatement(locale, { ...post, slug }),
           unlinkStatement(locale, ref),
           addressIsFreeStatement(db, locale, slug),
+          missingPicturesStatement(db, picturesInPost({ ...post, slug, html })),
         ])
         .catch(async (error) => {
           if (!deleted.wasPublished) await checkAddress(locale, slug);
@@ -541,7 +585,7 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
       return {
         post: {
           ...ref, locale, slug, status: "draft", publishedAt: post.publishedAt, revisedAt: post.revisedAt,
-          shareImage: "not needed", pageCache: "not needed",
+          shareImage: "not needed", pageCache: "not needed", ...gone(results.at(-1)!.results),
         },
         unlinked: results[4]!.results.length > 0,
         tagsLeftOut: post.tags.filter((tag) => !results[3]!.results.some(({ slug }) => slug === tag)),
