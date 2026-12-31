@@ -28,7 +28,7 @@ beforeEach(async () => {
 
 const row = (slug: string) => db.prepare("SELECT * FROM posts WHERE slug = ?").bind(slug).first<Record<string, unknown>>();
 const everything = async () =>
-  JSON.stringify(await Promise.all(["posts", "post_tags", "tags", "previous_copies"].map(async (table) => (await db.prepare(`SELECT * FROM ${table}`).all()).results)));
+  JSON.stringify(await Promise.all(["posts", "post_tags", "tags", "pages", "topics", "topic_texts", "previous_copies"].map(async (table) => (await db.prepare(`SELECT * FROM ${table}`).all()).results)));
 
 const post = async (slug: string, changes: Parameters<typeof proposals.post>[1], how = rewrite, locale: Locale = "en") =>
   proposals.post({ locale, slug, revision: (await row(slug))!.revision as number }, changes, how);
@@ -233,5 +233,110 @@ describe("previous copies", () => {
     await proposals.apply((await proposals.returnTo(copy!.copy, typo)).proposal);
     expect(await db.prepare("SELECT label_tr FROM tags WHERE slug = 'edge'").first("label_tr")).toBe("Edge");
     await expect(proposals.returnTo(999, typo)).rejects.toThrow("no previous copy 999");
+  });
+});
+
+describe("changing a page", () => {
+  const texts = async (slug: string) =>
+    Object.fromEntries(
+      (await db.prepare("SELECT locale, body FROM pages WHERE slug = ?").bind(slug).all<{ locale: string; body: string }>()).results
+        .map(({ locale, body }) => [locale, JSON.parse(body)]),
+    );
+  const item = (html: string) => ({ path: "projects.items.1", value: { html } });
+
+  it("shows the difference, changes nothing, and then does it", async () => {
+    const before = await everything();
+    const proposal = await proposals.page("cv", { tr: [item("Yeni")], en: [item("New"), { path: "projects.lede", value: "Better" }] });
+    expect(proposal.page).toBe("cv");
+    expect(proposal.difference.tr).toContain('+        "html": "Yeni"');
+    expect(proposal.difference.en).toMatch(/-.*"lede": "This text is a sample\."[^]*\+.*"lede": "Better"/);
+    expect(await everything()).toBe(before);
+    expect(await proposals.apply(proposal.proposal)).toEqual({ kind: "page", page: "cv", pageCache: "done" });
+    const now = await texts("cv");
+    expect(now.tr.projects.items).toHaveLength(2);
+    expect(now.en.projects).toMatchObject({ lede: "Better", items: [{}, { html: "New" }] });
+    await expect(proposals.apply(proposal.proposal)).rejects.toThrow("already applied");
+  });
+
+  it("can be in one language when the fields stay", async () => {
+    const { difference } = await proposals.page("home", { en: [{ path: "nowBody", value: "Today" }] });
+    expect(Object.keys(difference)).toEqual(["en"]);
+  });
+
+  it("is refused with other fields than the sample", async () => {
+    const page = (path: string, value: unknown, slug: Parameters<typeof proposals.page>[0] = "about") =>
+      proposals.page(slug, { tr: [{ path, value }], en: [{ path, value }] });
+    await expect(page("contact", { h: "X", bodyHtml: "X" })).rejects.toThrow("tr.contact.colophonHtml is missing, en.contact.colophonHtml is missing");
+    await expect(page("contact", { h: "X", bodyHtml: "X", colophonHtml: "X", more: "X" })).rejects.toThrow("tr.contact.more is not a known field");
+    await expect(page("heading", " ")).rejects.toThrow("tr.heading should be a text");
+    await expect(page("heading", ["X"])).rejects.toThrow("tr.heading should be a text");
+    await expect(page("sections", "X")).rejects.toThrow("tr.sections should be a list");
+    await expect(page("sections.1", { h: "X", ps: "X" })).rejects.toThrow("tr.sections.1.ps should be a list");
+    await expect(page("stack.0", ["X"], "home")).rejects.toThrow("tr.stack.0 should have 2 items");
+    for (const path of ["nope", "sections.5", "sections.x", "sections.0.h.x", "", "__proto__.x", "sections.length"]) {
+      await expect(page(path, "X"), path).rejects.toThrow("There is nothing at");
+    }
+    await expect(page("heading", "X").then(() => proposals.page("about", {}))).rejects.toThrow("changes nothing");
+  });
+
+  it("is refused when the languages would no longer match", async () => {
+    await expect(proposals.page("cv", { tr: [item("Yeni")] })).rejects.toThrow("projects.items has 2 items in Turkish and 1 in English");
+  });
+
+  it("is refused when either language changed since", async () => {
+    const { proposal } = await proposals.page("home", { en: [{ path: "nowBody", value: "Mine" }] });
+    await proposals.apply((await proposals.page("home", { tr: [{ path: "nowBody", value: "Başka" }] })).proposal);
+    await expect(proposals.apply(proposal)).rejects.toThrow("The page home was changed in the meantime");
+    expect((await texts("home")).en.nowBody).toBe("This text is a sample.");
+  });
+
+  it("keeps a previous copy of both languages to return to", async () => {
+    const before = await texts("cv");
+    await proposals.apply((await proposals.page("cv", { tr: [item("Yeni")], en: [item("New")] })).proposal);
+    const [copy] = await proposals.copiesOfPage("cv");
+    expect(copy!.thenChanged).toEqual(["tr.projects.items", "en.projects.items"]);
+    await proposals.apply((await proposals.returnTo(copy!.copy, rewrite)).proposal);
+    expect(await texts("cv")).toEqual(before);
+  });
+});
+
+describe("changing a topic", () => {
+  it("shows which posts come in and drop out, and then does it", async () => {
+    await published("only-laravel");
+    await saver.change({ id: (await row("only-laravel"))!.id as number, revision: 2 }, { tags: ["laravel"] }, { revised: false });
+    const before = await everything();
+    const proposal = await proposals.topic("sample-topic", { matchAll: ["laravel"], matchAny: [], en: { title: " Laravel " } });
+    expect(proposal).toMatchObject({
+      topic: "sample-topic",
+      difference: { matchAll: { from: ["edge"], to: ["laravel"] }, "en.title": { from: "Sample topic", to: "Laravel" } },
+      publishedPosts: { count: 2, comeIn: ["en/only-laravel"], dropOut: ["tr/ornek-yazi"] },
+    });
+    expect(await everything()).toBe(before);
+    expect(await proposals.apply(proposal.proposal)).toEqual({ kind: "topic", topic: "sample-topic", pageCache: "done" });
+    expect((await proposals.topic("sample-topic", { matchAll: ["performans"] })).publishedPosts).toEqual({
+      count: 1, comeIn: ["tr/ornek-yazi"], dropOut: ["en/only-laravel", "en/sample-post"],
+    });
+  });
+
+  it("is refused with a tag that does not exist, no tags, or an empty text", async () => {
+    const topic = (change: Parameters<typeof proposals.topic>[1]) => proposals.topic("sample-topic", change);
+    await expect(topic({ matchAny: ["nope"] })).rejects.toThrow('tag "nope" does not exist');
+    await expect(topic({ matchAll: [], matchAny: [] })).rejects.toThrow("at least one tag");
+    await expect(topic({ matchAny: ["edge"] })).rejects.toThrow("there twice");
+    await expect(topic({ tr: { intro: " " } })).rejects.toThrow("tr.intro is empty");
+    await expect(topic({})).rejects.toThrow("changes nothing");
+    await expect(proposals.topic("nope", {})).rejects.toThrow("no topic nope");
+  });
+
+  it("is refused when it changed since, and can be returned", async () => {
+    const mine = await proposals.topic("sample-topic", { tr: { title: "Benim" } });
+    await proposals.apply((await proposals.topic("sample-topic", { matchAny: [], tr: { intro: "Başka" } })).proposal);
+    await expect(proposals.apply(mine.proposal)).rejects.toThrow("The topic sample-topic was changed in the meantime");
+    const [copy] = await proposals.copiesOfTopic("sample-topic");
+    expect(copy!.thenChanged).toEqual(["matchAny", "tr.intro"]);
+    const back = await proposals.returnTo(copy!.copy, rewrite);
+    expect(back.difference).toMatchObject({ matchAny: { from: [], to: ["laravel", "performans"] } });
+    await proposals.apply(back.proposal);
+    expect(await proposals.copiesOfTopic("sample-topic")).toHaveLength(2);
   });
 });

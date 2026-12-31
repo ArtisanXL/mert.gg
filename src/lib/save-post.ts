@@ -391,6 +391,9 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
       };
     },
 
+    /** Drops the cached pages after a change to something other than a post. */
+    clearPages: clear,
+
     /** Draws the share images that show a renamed tag, and drops the cached pages. */
     async tagRenamed(tagId: number): Promise<{ shareImages: { drawn: string[]; failed: string[] }; pageCache: Outcome }> {
       const { results } = await db
