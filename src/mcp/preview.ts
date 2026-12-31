@@ -4,12 +4,34 @@ import { getPostUrl } from "~/lib/posts";
 import type { Store } from "~/lib/store";
 import { isMcpHost } from "./host.ts";
 
-export const previewPath = (locale: Locale, slug: string) => `/preview/${locale}/${slug}/`;
+/** With a revision, the address stops working when the draft changes. */
+export const previewPath = (locale: Locale, slug: string, revision?: number) =>
+  `/preview/${locale}/${slug}/${revision === undefined ? "" : `?revision=${revision}`}`;
 
-/** The path of the post on the site, or undefined when this is no preview. */
-export function previewedPath(pathname: string): string | undefined {
+interface Preview {
+  locale: Locale;
+  slug: string;
+  /** The path of the post on the site. */
+  path: string;
+  /** Null when the address shows the draft as it is now. */
+  revision: string | null;
+}
+
+/** Undefined when this is no preview. */
+export function toPreview({ pathname, searchParams }: URL): Preview | undefined {
   const [, locale, slug] = /^\/preview\/([^/]+)\/([^/]+)\/?$/.exec(pathname) ?? [];
-  return isLocale(locale) && slug ? getPostUrl({ locale, slug }) : undefined;
+  if (!isLocale(locale) || !slug) return undefined;
+  return { locale, slug, path: getPostUrl({ locale, slug }), revision: searchParams.get("revision") };
+}
+
+/** Ask this after the page has read the post: revisions only go up, so the page then can't show a later one. */
+export async function isOutdated(db: D1Database, { locale, slug, revision }: Preview): Promise<boolean> {
+  if (revision === null) return false;
+  const current = await db
+    .prepare("SELECT revision FROM posts WHERE locale = ?1 AND slug = ?2")
+    .bind(locale, slug)
+    .first<number>("revision");
+  return String(current) !== revision;
 }
 
 interface PostPage {
