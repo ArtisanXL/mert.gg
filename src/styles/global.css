@@ -146,6 +146,20 @@
     transition: color .15s ease, background .15s ease;
   }
   .icon-btn:hover { color: var(--fg); background: var(--bg-soft); }
+  .language-switch { font-family: var(--font-mono); font-size: 11px; font-weight: 600; }
+  .missing-language {
+    position: fixed; inset: 60px max(20px, calc((100vw - 1180px) / 2 + 32px)) auto auto;
+    margin: 0; padding: 14px 16px; max-width: min(300px, calc(100vw - 40px));
+    border: 1px solid var(--border-strong); border-radius: 10px;
+    background: var(--surface); color: var(--fg);
+    font-size: 14px; line-height: 1.5;
+    box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
+  }
+  .missing-language p { margin: 0 0 6px; }
+  .missing-language a { color: var(--accent-ink); text-decoration: underline; text-underline-offset: 3px; }
+  @supports not selector(:popover-open) {
+    .missing-language { position: static; max-width: none; border-width: 1px 0 0; border-radius: 0; box-shadow: none; }
+  }
 
   .btn {
     display: inline-flex; align-items: center; gap: 8px;

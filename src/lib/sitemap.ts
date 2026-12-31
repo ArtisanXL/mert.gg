@@ -1,68 +1,28 @@
 import { SITE } from "~/consts";
-import { LOCALES, type Locale, localePath } from "~/i18n";
-import { countTags, getPostUrl, type Post } from "~/lib/posts";
+import { LOCALES, type Locale, otherLocale } from "~/i18n";
+import { type Alternate, type Languages, languagesOfPage, languagesOfPost, languagesOfTag } from "~/lib/languages";
+import { countTags, type Post } from "~/lib/posts";
 import type { Topic } from "~/lib/topics";
 
-const HREFLANG: Record<Locale, string> = { tr: "tr-TR", en: "en-US" };
 const STATIC_PATHS = ["/", "/about", "/blog", "/colophon", "/cv", "/tags", "/topics"];
 
 interface Entry {
   path: string;
   lastmod?: Date;
-  alternates: Array<{ lang: string; path: string }>;
+  alternates: Alternate[];
 }
 
 /** Every indexable URL, sorted by address, each with its counterpart in the other language. */
 export function sitemapEntries(posts: Record<Locale, Post[]>, topics: Topic[]): Entry[] {
-  const entries: Entry[] = [];
-  const root = { lang: HREFLANG.tr, path: "/" };
-  const home = [root, ...LOCALES.map((l) => ({ lang: HREFLANG[l], path: localePath(l) }))];
-  entries.push({ path: "/", alternates: home });
-
-  const published: Record<Locale, Set<string>> = {
-    tr: new Set(countTags(posts.tr).map((tag) => tag.slug)),
-    en: new Set(countTags(posts.en).map((tag) => tag.slug)),
-  };
-
+  const entries: Entry[] = [{ path: "/", alternates: languagesOfPage("/").alternates }];
   for (const locale of LOCALES) {
-    for (const path of STATIC_PATHS) {
-      entries.push({
-        path: localePath(locale, path),
-        alternates:
-          path === "/"
-            ? home
-            : LOCALES.map((l) => ({ lang: HREFLANG[l], path: localePath(l, path) })),
-      });
-    }
-    for (const topic of topics) {
-      const path = `/topics/${topic.slug}`;
-      entries.push({
-        path: localePath(locale, path),
-        alternates: LOCALES.map((l) => ({ lang: HREFLANG[l], path: localePath(l, path) })),
-      });
-    }
-    for (const slug of published[locale]) {
-      const path = `/tags/${encodeURIComponent(slug)}`;
-      entries.push({
-        path: localePath(locale, path),
-        alternates: LOCALES.filter((l) => published[l].has(slug)).map((l) => ({
-          lang: HREFLANG[l],
-          path: localePath(l, path),
-        })),
-      });
-    }
+    const add = ({ paths, alternates }: Languages, lastmod?: Date) =>
+      entries.push({ path: paths[locale]!, lastmod, alternates });
+    for (const path of STATIC_PATHS) add(languagesOfPage(path));
+    for (const topic of topics) add(languagesOfPage(`/topics/${topic.slug}`));
+    for (const { slug } of countTags(posts[locale])) add(languagesOfTag(slug, posts));
     for (const post of posts[locale]) {
-      if (post.noindex) continue;
-      const versions = LOCALES.flatMap((l) =>
-        posts[l].filter((p) =>
-          post.translationKey ? p.translationKey === post.translationKey : p === post,
-        ),
-      );
-      entries.push({
-        path: getPostUrl(post),
-        lastmod: post.updatedDate ?? post.pubDate,
-        alternates: versions.map((p) => ({ lang: HREFLANG[p.locale], path: getPostUrl(p) })),
-      });
+      if (!post.noindex) add(languagesOfPost(post, posts[otherLocale(locale)]), post.updatedDate ?? post.pubDate);
     }
   }
   return entries.sort((a, b) => (a.path < b.path ? -1 : 1));
@@ -73,12 +33,11 @@ const xml = (body: string) => `<?xml version="1.0" encoding="UTF-8"?>${body}`;
 /** Paths are already percent-encoded and hold no character XML would need escaped. */
 export function renderSitemap(entries: Entry[]): string {
   const urls = entries.map(({ path, lastmod, alternates }) => {
-    const links = alternates.length > 1 ? alternates : [];
     return [
       `<url><loc>${SITE.url}${path}</loc>`,
       lastmod ? `<lastmod>${lastmod.toISOString()}</lastmod>` : "",
       `<changefreq>weekly</changefreq><priority>0.7</priority>`,
-      ...links.map((a) => `<xhtml:link rel="alternate" hreflang="${a.lang}" href="${SITE.url}${a.path}"/>`),
+      ...alternates.map((a) => `<xhtml:link rel="alternate" hreflang="${a.lang}" href="${SITE.url}${a.path}"/>`),
       `</url>`,
     ].join("");
   });

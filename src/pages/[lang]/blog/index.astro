@@ -4,6 +4,7 @@ import PostRow from "~/components/PostRow.astro";
 import { countTags, getPostUrl } from "~/lib/posts";
 import { SITE } from "~/consts";
 import { isLocale, useTranslations, localePath } from "~/i18n";
+import { languagesOfPage } from "~/lib/languages";
 import { buildBlogEntity, buildBreadcrumbEntity, buildItemListEntity } from "~/lib/schema";
 
 const { lang: locale } = Astro.params;
@@ -43,7 +44,7 @@ const jsonLd = [
   locale={locale}
   title={t.blogIndex.titleMeta}
   description={t.blogIndex.descriptionMeta}
-  altPath="/blog"
+  languages={languagesOfPage("/blog")}
   jsonLd={jsonLd}
 >
   <section class="blog-head">

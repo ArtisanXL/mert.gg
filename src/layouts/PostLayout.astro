@@ -6,6 +6,7 @@ import { SITE, BRAND } from "~/consts";
 import { formatDateLong } from "~/lib/format";
 import { type Post, getPostUrl, readingMinutes } from "~/lib/posts";
 import { type Locale, useTranslations, localePath } from "~/i18n";
+import type { Languages } from "~/lib/languages";
 import { buildPostGraph, postOgImageUrl } from "~/lib/schema";
 import { findRelated } from "~/lib/related";
 import { isInTopic } from "~/lib/topics";
@@ -15,13 +16,11 @@ interface Props {
   locale: Locale;
   prev?: Post;
   next?: Post;
-  /** Slug of the counterpart post in the other locale, if it exists. */
-  altSlug?: string;
+  languages: Languages;
 }
 
-const { post, locale, prev, next, altSlug } = Astro.props;
+const { post, locale, prev, next, languages } = Astro.props;
 const t = useTranslations(locale);
-const altPath = altSlug ? `/blog/${altSlug}/` : "/blog/";
 const blogHref = localePath(locale, "/blog");
 const homeHref = localePath(locale, "/");
 
@@ -62,7 +61,7 @@ const jsonLd = buildPostGraph(post, {
   description={post.description}
   image={ogImage}
   canonicalURL={canonicalURL}
-  altPath={altPath}
+  languages={languages}
   noindex={post.noindex}
   jsonLd={jsonLd}
   prevUrl={prevUrl}

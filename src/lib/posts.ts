@@ -50,9 +50,3 @@ export function countTags(posts: Post[]): Array<Tag & { count: number }> {
 export function readingMinutes(post: Pick<Post, "wordCount">): number {
   return Math.max(1, Math.round(post.wordCount / 200));
 }
-
-/** Slug of the same post in the other language, if there is one. */
-export function counterpartSlug(post: Post, otherPosts: Post[]): string | undefined {
-  if (!post.translationKey) return undefined;
-  return otherPosts.find((p) => p.translationKey === post.translationKey)?.slug;
-}
