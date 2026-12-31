@@ -47,6 +47,8 @@ pnpm og                # after adding a post: draws its share image into local R
 
 In the Worker, save posts only through `src/lib/save-post.ts`. It keeps the previous copy, refuses a save based on an old revision, and holds the rules for dates and addresses.
 
+The site shows drafts to any request on the MCP hostname, so `src/mcp/index.ts` hands it one only after the sign-in check and marks the answer as not to be cached.
+
 Pages are cached for five minutes, so a live content change takes about that long to show.
 
 ## Agent skills

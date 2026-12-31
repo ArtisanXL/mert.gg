@@ -34,6 +34,10 @@ export function fieldProblems(data: Record<string, unknown>): string[] {
   ];
 }
 
+/** Mistakes in the slug of a post or a tag. */
+export const slugProblems = (slug: string): string[] =>
+  /^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug) ? [] : ['"slug" can only have a-z, 0-9 and single hyphens between them'];
+
 interface Linked {
   locale: string;
   slug: string;

@@ -27,7 +27,7 @@ interface PostRow {
   is_featured: number;
   noindex: number;
   word_count: number;
-  published_at: string;
+  shown_at: string;
   revised_at: string | null;
   tags: string;
 }
@@ -43,16 +43,17 @@ interface TopicRow {
 
 const labelColumn: Record<Locale, string> = { tr: "label_tr", en: "label_en" };
 
-const postsSql = (locale: Locale) => `
+/** A draft that was never published is dated `?2`: publishing it sets the date. */
+const postsSql = (locale: Locale, shown: string) => `
   SELECT p.id, p.locale, p.slug, p.title, p.description, p.translation_key,
          p.canonical_url, p.image, p.is_featured, p.noindex, p.word_count,
-         p.published_at, p.revised_at,
+         iif(p.status = 'draft' AND p.first_published_at IS NULL, ?2, p.published_at) AS shown_at, p.revised_at,
          (SELECT json_group_array(json_object('slug', t.slug, 'label', t.${labelColumn[locale]}) ORDER BY pt.position)
             FROM post_tags pt JOIN tags t ON t.id = pt.tag_id
            WHERE pt.post_id = p.id) AS tags
     FROM posts p
-   WHERE p.locale = ? AND p.status = 'published'
-   ORDER BY p.published_at DESC, p.slug`;
+   WHERE p.locale = ?1 AND ${shown}
+   ORDER BY shown_at DESC, p.slug`;
 
 function toPost(row: PostRow): Post {
   return {
@@ -61,7 +62,7 @@ function toPost(row: PostRow): Post {
     slug: row.slug,
     title: row.title,
     description: row.description,
-    pubDate: new Date(row.published_at),
+    pubDate: new Date(row.shown_at),
     updatedDate: row.revised_at ? new Date(row.revised_at) : undefined,
     tags: JSON.parse(row.tags) as Tag[],
     featured: row.is_featured === 1,
@@ -88,9 +89,18 @@ export function createStore(db: D1Database) {
     /** Published posts, newest first. */
     posts: (locale: Locale): Promise<Post[]> =>
       once(`posts:${locale}`, async () => {
-        const { results } = await db.prepare(postsSql(locale)).bind(locale).all<PostRow>();
+        const { results } = await db.prepare(postsSql(locale, "p.status = 'published'")).bind(locale, null).all<PostRow>();
         return results.map(toPost);
       }),
+
+    /** Only for the preview: the published posts and one more, where it would be if it was published now. */
+    postsWithDraft: async (locale: Locale, slug: string, now = new Date()): Promise<Post[]> => {
+      const { results } = await db
+        .prepare(postsSql(locale, "(p.status = 'published' OR p.slug = ?3)"))
+        .bind(locale, now.toISOString(), slug)
+        .all<PostRow>();
+      return results.map(toPost);
+    },
 
     /** Rendered body of one post. Kept out of `posts()` so lists stay small. */
     postHtml: async (id: number): Promise<string> =>

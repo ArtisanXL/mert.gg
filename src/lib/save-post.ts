@@ -7,7 +7,7 @@
  * refuses that, and D1 undoes the whole batch.
  */
 import type { Locale } from "~/i18n";
-import { countWords, fieldProblems, linkProblems } from "./content-checks.ts";
+import { countWords, fieldProblems, linkProblems, slugProblems } from "./content-checks.ts";
 import type { OgRenderInput } from "./share-image-drawing.ts";
 import { shareImageKey, TAGS_ON_IMAGE } from "./share-image.ts";
 
@@ -93,15 +93,13 @@ const POST_JSON = `json_object(
   'canonical', p.canonical_url, 'image', p.image, 'status', p.status,
   'publishedAt', p.published_at, 'revisedAt', p.revised_at, 'firstPublishedAt', p.first_published_at)`;
 
-const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 function checkFields(post: PostFields): void {
   const { slug, markdown, translationKey, canonical, image, ...rest } = post;
   const optional = Object.entries({ translationKey, canonical, image }).filter(([, value]) => value !== null);
   const problems = fieldProblems({ ...rest, ...Object.fromEntries(optional), draft: true });
-  if (!SLUG.test(slug)) problems.push('"slug" can only have a-z, 0-9 and single hyphens between them');
+  problems.push(...slugProblems(slug));
   if (new Set(post.tags).size !== post.tags.length) problems.push('"tags" has the same tag twice');
   if (markdown.trim() === "") problems.push('"markdown" is empty');
   if (problems.length > 0) throw new SaveRefused("invalid", problems.join(", "));
@@ -193,38 +191,62 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
     }
   }
 
-  return {
-    /** Adds a post that readers don't see yet. */
-    async createDraft(locale: Locale, draft: NewDraft): Promise<SavedPost> {
-      const post = fieldsOf({
-        tags: [], translationKey: null, featured: false, noindex: false, canonical: null, image: null,
-        ...named(draft),
+  /** D1 doesn't say which of several new posts was refused. */
+  async function takenAddress(posts: { locale: Locale; slug: string }[]): Promise<string> {
+    const { results } = await db
+      .prepare("SELECT locale || '/' || slug AS address FROM posts WHERE locale || '/' || slug IN (SELECT value FROM json_each(?1))")
+      .bind(JSON.stringify(posts.map(({ locale, slug }) => `${locale}/${slug}`)))
+      .all<{ address: string }>();
+    return results.map(({ address }) => address).join(" and ");
+  }
+
+  async function prepareDraft(locale: Locale, draft: NewDraft) {
+    const post = fieldsOf({
+      tags: [], translationKey: null, featured: false, noindex: false, canonical: null, image: null,
+      ...named(draft),
+    });
+    checkFields(post);
+    await checkLinks(locale, post, 0);
+    const html = await render(post.markdown);
+    return {
+      locale,
+      slug: post.slug,
+      statements: [
+        db
+          .prepare(
+            `INSERT INTO posts (locale, slug, title, description, content_md, content_html, word_count,
+                                translation_key, is_featured, noindex, canonical_url, image, status)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 'draft') RETURNING id`,
+          )
+          .bind(
+            locale, post.slug, post.title, post.description, post.markdown, html, countWords(post.markdown),
+            post.translationKey, Number(post.featured), Number(post.noindex), post.canonical, post.image,
+          ),
+        tagStatement(locale, post),
+      ],
+    };
+  }
+
+  /** Adds posts that readers don't see yet: all of them or none. */
+  async function createDrafts(drafts: { locale: Locale; draft: NewDraft }[]): Promise<SavedPost[]> {
+    const prepared = await Promise.all(drafts.map(({ locale, draft }) => prepareDraft(locale, draft)));
+    const results = await db
+      .batch<{ id: number }>(prepared.flatMap(({ statements }) => statements))
+      .catch(async (error) => {
+        throw refusal(error, await takenAddress(prepared));
       });
-      checkFields(post);
-      await checkLinks(locale, post, 0);
-      const html = await render(post.markdown);
-      const [added] = await db
-        .batch<{ id: number }>([
-          db
-            .prepare(
-              `INSERT INTO posts (locale, slug, title, description, content_md, content_html, word_count,
-                                  translation_key, is_featured, noindex, canonical_url, image, status)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 'draft') RETURNING id`,
-            )
-            .bind(
-              locale, post.slug, post.title, post.description, post.markdown, html, countWords(post.markdown),
-              post.translationKey, Number(post.featured), Number(post.noindex), post.canonical, post.image,
-            ),
-          tagStatement(locale, post),
-        ])
-        .catch((error) => {
-          throw refusal(error, `${locale}/${post.slug}`);
-        });
-      return {
-        id: added!.results[0]!.id, revision: 1, locale, slug: post.slug, status: "draft",
-        publishedAt: null, revisedAt: null, shareImage: "not needed", pageCache: "not needed",
-      };
-    },
+    return prepared.map(({ locale, slug }, i) => ({
+      id: results[i * 2]!.results[0]!.id, revision: 1, locale, slug, status: "draft",
+      publishedAt: null, revisedAt: null, shareImage: "not needed", pageCache: "not needed",
+    }));
+  }
+
+  return {
+    createDrafts,
+
+    /** Adds a post that readers don't see yet. */
+    createDraft: async (locale: Locale, draft: NewDraft): Promise<SavedPost> =>
+      (await createDrafts([{ locale, draft }]))[0]!,
 
     /**
      * Changes a post, publishes it or takes it back to draft.
@@ -311,3 +333,5 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
     },
   };
 }
+
+export type PostSaver = ReturnType<typeof createPostSaver>;

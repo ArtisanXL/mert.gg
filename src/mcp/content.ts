@@ -16,6 +16,7 @@ interface PostRow {
   image: string | null;
   published_at: string | null;
   revised_at: string | null;
+  revision: number;
   word_count: number;
   tags: string;
 }
@@ -28,7 +29,7 @@ interface TopicRow {
 }
 
 const POST_FIELDS = `p.locale, p.slug, p.title, p.description, p.status, p.translation_key, p.is_featured, p.noindex,
-  p.canonical_url, p.image, p.published_at, p.revised_at, p.word_count,
+  p.canonical_url, p.image, p.published_at, p.revised_at, p.revision, p.word_count,
   (SELECT json_group_array(t.slug ORDER BY pt.position)
      FROM post_tags pt JOIN tags t ON t.id = pt.tag_id WHERE pt.post_id = p.id) AS tags`;
 
@@ -46,6 +47,7 @@ const toPost = (row: PostRow) => ({
   image: row.image,
   publishedAt: row.published_at,
   revisedAt: row.revised_at,
+  revision: row.revision,
   wordCount: row.word_count,
 });
 
@@ -63,17 +65,22 @@ export async function listPosts(db: D1Database, filter: { locale?: Locale; statu
   return results.map(toPost);
 }
 
+export const getCounterpart = (db: D1Database, locale: Locale, slug: string) =>
+  db
+    .prepare(
+      `SELECT c.locale, c.slug, c.status FROM posts p JOIN posts c ON c.translation_key = p.translation_key AND c.locale <> p.locale
+        WHERE p.locale = ? AND p.slug = ?`,
+    )
+    .bind(locale, slug)
+    .first<{ locale: Locale; slug: string; status: Status }>();
+
 export async function getPost(db: D1Database, locale: Locale, slug: string) {
   const row = await db
     .prepare(`SELECT ${POST_FIELDS}, p.content_md FROM posts p WHERE p.locale = ? AND p.slug = ?`)
     .bind(locale, slug)
     .first<PostRow & { content_md: string }>();
   if (!row) return undefined;
-  const counterpart = await db
-    .prepare("SELECT locale, slug, status FROM posts WHERE translation_key = ? AND locale <> ?")
-    .bind(row.translation_key, locale)
-    .first<{ locale: Locale; slug: string; status: Status }>();
-  return { ...toPost(row), counterpart, markdown: row.content_md };
+  return { ...toPost(row), counterpart: await getCounterpart(db, locale, slug), markdown: row.content_md };
 }
 
 export async function listPages(db: D1Database) {
