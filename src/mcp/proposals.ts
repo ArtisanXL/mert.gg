@@ -16,6 +16,7 @@ import {
   type TopicChange, type TopicFields, topicOrder, type TopicState,
 } from "~/lib/save-topic";
 import { isInTopic } from "~/lib/topics";
+import { type AppliedDeletion, createDeleting, type Deletion } from "./deleting.ts";
 import { addressOf, findPost, type PostAddress, toPostChange, type WantedChange } from "./post-changes.ts";
 
 const LASTS_MINUTES = 60;
@@ -31,6 +32,7 @@ type Stored =
   | { kind: "topic"; topic: TopicState }
   | { kind: "new topic"; topic: NewTopic }
   | { kind: "topic order"; before: string[]; after: string[] }
+  | Deletion
   /** The posts that are still to be done. */
   | { kind: "refresh"; posts: number[] };
 
@@ -38,6 +40,7 @@ type CopyKind = "post" | "page" | "topic" | "tag";
 
 export type Applied =
   | { kind: "post"; post: SavedPost }
+  | AppliedDeletion
   | ({ kind: "tag"; tag: string } & Awaited<ReturnType<PostSaver["tagRenamed"]>>)
   | { kind: "page"; page: PageSlug; pageCache: SavedPost["pageCache"] }
   | { kind: "topic"; topic: string; pageCache: SavedPost["pageCache"] }
@@ -74,6 +77,8 @@ const textDifference = (before: string, after: string) =>
   createTwoFilesPatch("", "", `${before}\n`, `${after}\n`, "", "", { context: 2, headerOptions: OMIT_HEADERS });
 
 export function createProposals(db: D1Database, loadSaver: () => Promise<PostSaver>, now = () => new Date()) {
+  const deleting = createDeleting(db, loadSaver);
+
   async function store(change: Stored): Promise<{ proposal: string; expires: string }> {
     const id = crypto.randomUUID();
     const time = now();
@@ -302,6 +307,11 @@ export function createProposals(db: D1Database, loadSaver: () => Promise<PostSav
 
     topicOrder: proposeOrder,
 
+    async deletion(address: PostAddress) {
+      const { deletion, shown } = await deleting.plan(address);
+      return { ...(await store(deletion)), ...shown };
+    },
+
     /** Makes the HTML and share images of every post again, after a change to how the site makes them. */
     async refresh() {
       const { results } = await db
@@ -332,7 +342,7 @@ export function createProposals(db: D1Database, loadSaver: () => Promise<PostSav
       if (!copy) throw new SaveRefused("missing", `There is no previous copy ${copyId}. See list_previous_copies.`);
       const id = Number(copy.subject);
       const revision = await db.prepare("SELECT revision FROM posts WHERE id = ?1").bind(id).first<number>("revision");
-      if (revision === null) throw new SaveRefused("missing", "The post of this copy is not there any more.");
+      if (revision === null) throw new SaveRefused("missing", "The post of this copy is deleted. Bring it back first with bring_back: list_previous_copies with \"deleted\" names the copy for that.");
       const body = JSON.parse(copy.body) as PostState;
       const change: PostChange = Object.fromEntries(RETURNED_FIELDS.map((field) => [field, body[field]]));
       return proposePost({ kind: "post", post: { id, revision }, change, revised: !typo });
@@ -369,6 +379,7 @@ export function createProposals(db: D1Database, loadSaver: () => Promise<PostSav
       const saver = await loadSaver();
       if (change.kind === "refresh") return refresh(id, change.posts, saver);
       const alongside = [db.prepare("UPDATE proposals SET applied_at = ?2 WHERE id = ?1").bind(id, now().toISOString())];
+      if (change.kind === "delete post") return deleting.apply(change, alongside);
       if (change.kind === "tag") {
         await renameTag(db, change.tag, alongside);
         return { kind: "tag", tag: change.tag.slug, ...(await saver.tagRenamed(change.tag.id)) };
