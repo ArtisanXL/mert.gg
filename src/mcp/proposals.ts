@@ -11,7 +11,10 @@ import {
 } from "~/lib/save-post";
 import { changeText, findPage, type PageChange, type PageSlug, type PageState, type PageTexts, planPage, savePage } from "~/lib/save-page";
 import { findTag, planTag, renameTag, type TagState } from "~/lib/save-tag";
-import { findTopic, planTopic, saveTopic, type TopicChange, type TopicFields, type TopicState } from "~/lib/save-topic";
+import {
+  addTopic, findTopic, type NewTopic, ORDER_SUBJECT, planNewTopic, planOrder, planTopic, saveOrder, saveTopic,
+  type TopicChange, type TopicFields, topicOrder, type TopicState,
+} from "~/lib/save-topic";
 import { isInTopic } from "~/lib/topics";
 import { addressOf, findPost, type PostAddress, toPostChange, type WantedChange } from "./post-changes.ts";
 
@@ -22,15 +25,18 @@ type Stored =
   /** The new content, with the revision it was made from. */
   | { kind: "tag"; tag: TagState }
   | { kind: "page"; page: PageState }
-  | { kind: "topic"; topic: TopicState };
+  | { kind: "topic"; topic: TopicState }
+  | { kind: "new topic"; topic: NewTopic }
+  | { kind: "topic order"; before: string[]; after: string[] };
 
-type CopyKind = Stored["kind"];
+type CopyKind = "post" | "page" | "topic" | "tag";
 
 export type Applied =
   | { kind: "post"; post: SavedPost }
   | ({ kind: "tag"; tag: string } & Awaited<ReturnType<PostSaver["tagRenamed"]>>)
   | { kind: "page"; page: PageSlug; pageCache: SavedPost["pageCache"] }
-  | { kind: "topic"; topic: string; pageCache: SavedPost["pageCache"] };
+  | { kind: "topic"; topic: string; pageCache: SavedPost["pageCache"] }
+  | { kind: "topic order"; order: string[]; pageCache: SavedPost["pageCache"] };
 
 interface Copy {
   id: number;
@@ -158,8 +164,8 @@ export function createProposals(db: D1Database, loadSaver: () => Promise<PostSav
     return { ...(await store({ kind: "page", page: after })), page: before.slug, difference };
   }
 
-  async function proposeTopic(before: TopicState, change: TopicChange) {
-    const after = await planTopic(db, before, change);
+  /** The published posts in each of the given topics. */
+  async function publishedIn<T extends Pick<TopicFields, "matchAll" | "matchAny">[]>(...topics: T) {
     const { results } = await db
       .prepare(
         `SELECT p.locale || '/' || p.slug AS address,
@@ -167,9 +173,20 @@ export function createProposals(db: D1Database, loadSaver: () => Promise<PostSav
            FROM posts p WHERE p.status = 'published' ORDER BY address`,
       )
       .all<{ address: string; tags: string }>();
-    const postsIn = (topic: TopicState) =>
-      results.filter(({ tags }) => isInTopic({ tags: JSON.parse(tags) }, topic)).map(({ address }) => address);
-    const [was, willBe] = [postsIn(before), postsIn(after)];
+    return topics.map((topic) =>
+      results.filter(({ tags }) => isInTopic({ tags: JSON.parse(tags) }, topic)).map(({ address }) => address),
+    ) as { [K in keyof T]: string[] };
+  }
+
+  async function proposeOrder(after: string[]) {
+    const before = await topicOrder(db);
+    planOrder(before, after);
+    return { ...(await store({ kind: "topic order", before, after })), difference: { topicOrder: { from: before, to: after } } };
+  }
+
+  async function proposeTopic(before: TopicState, change: TopicChange) {
+    const after = await planTopic(db, before, change);
+    const [was, willBe] = await publishedIn(before, after);
     const difference: Record<string, unknown> = {};
     for (const field of ["matchAll", "matchAny"] as const) {
       if (!same(before[field], after[field])) difference[field] = { from: before[field], to: after[field] };
@@ -202,11 +219,11 @@ export function createProposals(db: D1Database, loadSaver: () => Promise<PostSav
       const body = JSON.parse(copy.body) as Record<string, unknown>;
       const changed = changedFields(body, next);
       next = body;
-      const { title, status, tr, en } = body;
+      const { title, status, tr, en, order } = body;
       return {
         copy: copy.id,
         keptAt: `${copy.created_at.replace(" ", "T")}Z`,
-        ...(kind === "post" ? { title, status } : kind === "tag" ? { tr, en } : {}),
+        ...(kind === "post" ? { title, status } : kind === "tag" ? { tr, en } : { order }),
         thenChanged: changed,
       };
     });
@@ -236,6 +253,19 @@ export function createProposals(db: D1Database, loadSaver: () => Promise<PostSav
 
     topic: async (slug: string, change: TopicChange) => proposeTopic(await findTopic(db, slug), change),
 
+    async newTopic(wanted: NewTopic) {
+      const topic = await planNewTopic(db, wanted);
+      const [posts] = await publishedIn(topic);
+      return {
+        ...(await store({ kind: "new topic", topic })),
+        newTopic: topic,
+        publishedPosts: posts,
+        note: "It goes after the other topics. A topic can be changed later, but not removed.",
+      };
+    },
+
+    topicOrder: proposeOrder,
+
     async returnTo(copyId: number, { typo }: { typo: boolean }) {
       const copy = await db.prepare("SELECT * FROM previous_copies WHERE id = ?1").bind(copyId).first<Copy>();
       if (copy?.kind === "tag") {
@@ -243,6 +273,11 @@ export function createProposals(db: D1Database, loadSaver: () => Promise<PostSav
         return proposeTag(await findTag(db, slug), { tr, en });
       }
       if (copy?.kind === "page") return proposePage(await findPage(db, copy.subject as PageSlug), JSON.parse(copy.body) as PageTexts);
+      if (copy?.kind === "topic" && copy.subject === ORDER_SUBJECT) {
+        const { order } = JSON.parse(copy.body) as { order: string[] };
+        const added = (await topicOrder(db)).filter((slug) => !order.includes(slug));
+        return proposeOrder([...order, ...added]);
+      }
       if (copy?.kind === "topic") return proposeTopic(await findTopic(db, copy.subject), JSON.parse(copy.body) as TopicFields);
       if (!copy) throw new SaveRefused("missing", `There is no previous copy ${copyId}. See list_previous_copies.`);
       const id = Number(copy.subject);
@@ -268,6 +303,8 @@ export function createProposals(db: D1Database, loadSaver: () => Promise<PostSav
 
     copiesOfTopic: async (slug: string) => copiesOf("topic", slug, JSON.stringify(await findTopic(db, slug))),
 
+    copiesOfOrder: async () => copiesOf("topic", ORDER_SUBJECT, JSON.stringify({ order: await topicOrder(db) })),
+
     async apply(id: string): Promise<Applied> {
       const row = await db
         .prepare("SELECT change, created_at, applied_at FROM proposals WHERE id = ?1")
@@ -289,8 +326,13 @@ export function createProposals(db: D1Database, loadSaver: () => Promise<PostSav
         await savePage(db, change.page, alongside);
         return { kind: "page", page: change.page.slug, pageCache: await saver.clearPages() };
       }
-      if (change.kind === "topic") {
-        await saveTopic(db, change.topic, alongside);
+      if (change.kind === "topic order") {
+        await saveOrder(db, change, alongside);
+        return { kind: "topic order", order: change.after, pageCache: await saver.clearPages() };
+      }
+      if (change.kind === "topic" || change.kind === "new topic") {
+        if (change.kind === "topic") await saveTopic(db, change.topic, alongside);
+        else await addTopic(db, change.topic, alongside);
         return { kind: "topic", topic: change.topic.slug, pageCache: await saver.clearPages() };
       }
       const { post, change: fields, revised, counterpart } = change;

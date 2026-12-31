@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Locale } from "~/i18n";
 import { createPostSaver, type PostSaver, type SavedPost } from "~/lib/save-post";
+import { createStore } from "~/lib/store";
 import { sampleDatabase } from "~/lib/test-database";
 import { createProposals } from "./proposals.ts";
 
@@ -338,5 +339,60 @@ describe("changing a topic", () => {
     expect(back.difference).toMatchObject({ matchAny: { from: [], to: ["laravel", "performans"] } });
     await proposals.apply(back.proposal);
     expect(await proposals.copiesOfTopic("sample-topic")).toHaveLength(2);
+  });
+});
+
+describe("adding and ordering topics", () => {
+  const text = (title: string) => ({ title, description: "About it", intro: "Read on" });
+  const topic = (slug: string) => ({ slug, matchAll: ["laravel"], matchAny: [], tr: text("Yeni"), en: text(" New ") });
+  const order = async () =>
+    (await db.prepare("SELECT slug FROM topics ORDER BY position").all<{ slug: string }>()).results.map(({ slug }) => slug);
+  const add = async (slug: string) => proposals.apply((await proposals.newTopic(topic(slug))).proposal);
+
+  it("adds a topic after the others", async () => {
+    const before = await everything();
+    const proposal = await proposals.newTopic(topic("second"));
+    expect(proposal).toMatchObject({ newTopic: { slug: "second", en: { title: "New" } }, publishedPosts: ["en/sample-post"] });
+    expect(await everything()).toBe(before);
+    expect(await proposals.apply(proposal.proposal)).toEqual({ kind: "topic", topic: "second", pageCache: "done" });
+    expect(await order()).toEqual(["sample-topic", "second"]);
+    expect((await createStore(db).topics("en"))[1]).toEqual({ slug: "second", matchAll: ["laravel"], matchAny: [], ...text("New") });
+  });
+
+  it("refuses a topic with mistakes, or one that is already there", async () => {
+    await expect(proposals.newTopic(topic("Not good"))).rejects.toThrow("a-z, 0-9");
+    await expect(proposals.newTopic(topic("sample-topic"))).rejects.toThrow("already a topic sample-topic");
+    await expect(proposals.newTopic({ ...topic("x"), matchAll: ["nope"] })).rejects.toThrow('tag "nope" does not exist');
+    await expect(proposals.newTopic({ ...topic("x"), matchAll: [] })).rejects.toThrow("at least one tag");
+    await expect(proposals.newTopic({ ...topic("x"), tr: text(" ") })).rejects.toThrow("tr.title is empty");
+    const twice = [await proposals.newTopic(topic("second")), await proposals.newTopic(topic("second"))];
+    await proposals.apply(twice[0]!.proposal);
+    await expect(proposals.apply(twice[1]!.proposal)).rejects.toThrow("already a topic second");
+  });
+
+  it("puts topics in another order, and returns to an earlier one", async () => {
+    await add("second");
+    const proposal = await proposals.topicOrder(["second", "sample-topic"]);
+    expect(proposal.difference).toEqual({ topicOrder: { from: ["sample-topic", "second"], to: ["second", "sample-topic"] } });
+    expect(await order()).toEqual(["sample-topic", "second"]);
+    expect(await proposals.apply(proposal.proposal)).toEqual({ kind: "topic order", order: ["second", "sample-topic"], pageCache: "done" });
+    expect(await order()).toEqual(["second", "sample-topic"]);
+
+    await add("third");
+    const [copy] = await proposals.copiesOfOrder();
+    expect(copy).toMatchObject({ order: ["sample-topic", "second"], thenChanged: ["order"] });
+    await proposals.apply((await proposals.returnTo(copy!.copy, rewrite)).proposal);
+    expect(await order()).toEqual(["sample-topic", "second", "third"]);
+  });
+
+  it("refuses an order that leaves one out, has one twice, or is made from an old one", async () => {
+    await add("second");
+    await expect(proposals.topicOrder(["second"])).rejects.toThrow("every topic once: sample-topic, second");
+    await expect(proposals.topicOrder(["second", "second"])).rejects.toThrow("every topic once");
+    await expect(proposals.topicOrder(["sample-topic", "second"])).rejects.toThrow("already in this order");
+    const old = await proposals.topicOrder(["second", "sample-topic"]);
+    await add("third");
+    await expect(proposals.apply(old.proposal)).rejects.toThrow("The topic order was changed in the meantime");
+    expect(await order()).toEqual(["sample-topic", "second", "third"]);
   });
 });

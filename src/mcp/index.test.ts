@@ -128,7 +128,8 @@ describe("tools", () => {
       "get_page", "get_post", "list_pages", "list_posts", "list_previous_copies", "list_tags", "list_topics",
     ]);
     expect(names(({ readOnlyHint, destructiveHint }) => !readOnlyHint && destructiveHint === false)).toEqual([
-      "add_tag", "create_draft", "edit_draft", "propose_page_change", "propose_post_change", "propose_return", "propose_tag_names", "propose_topic_change",
+      "add_tag", "create_draft", "edit_draft", "propose_new_topic", "propose_page_change", "propose_post_change", "propose_return", "propose_tag_names",
+      "propose_topic_change", "propose_topic_order",
     ]);
     expect(names(({ readOnlyHint, destructiveHint }) => !readOnlyHint && destructiveHint !== false)).toEqual(["apply_proposal"]);
   });
@@ -311,7 +312,7 @@ describe("changing what readers see", () => {
     await use("apply_proposal", { proposal: value.proposal });
     expect((await use("list_previous_copies", { tag: "edge" })).value).toMatchObject([{ tr: "Edge", en: "Edge", thenChanged: ["en"] }]);
     expect((await use("list_previous_copies", { post: { locale: "en", slug: "sample-post" } })).value).toEqual([]);
-    expect((await use("list_previous_copies", {})).value).toContain("Give one post, page, topic or tag");
+    expect((await use("list_previous_copies", {})).value).toContain("Give one of");
     expect((await use("propose_return", { copy: 99 })).value).toContain("no previous copy 99");
   });
 });
