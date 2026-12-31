@@ -25,13 +25,12 @@ const MIN_WORDS_WITHOUT_TAG = 3;
 
 /**
  * The addresses on the site that a post links to. They come from the formatted text, where every way to write a link
- * looks the same and code is escaped. Attributes are always in double quotes there.
+ * looks the same, code is escaped and attributes are always in double quotes. A comment is matched whole, so that a
+ * link in it doesn't count.
  */
 function findLinks({ content_html, ...post }: PostRow): Set<string> {
-  const html = content_html.replace(/<!--[\s\S]*?-->/g, "");
-  const links = Array.from(html.matchAll(/<a(?:\s+[^\s=>"]+(?:="[^"]*")?)*?\s+href="([^"]*)"/g), ([, href]) =>
-    URL.parse(href!, SITE.url + getPostUrl(post)),
-  );
+  const found = content_html.matchAll(/<!--[\s\S]*?--!?>|<a(?:\s+[^\s=>"]+(?:="[^"]*")?)*?\s+href="([^"]*)"/g);
+  const links = Array.from(found, ([, href]) => (href === undefined ? null : URL.parse(href, SITE.url + getPostUrl(post))));
   return new Set(links.flatMap((link) => (link?.host === BRAND ? [link.pathname.replace(/\/?$/, "/")] : [])));
 }
 
