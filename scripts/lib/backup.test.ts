@@ -2,8 +2,10 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { beforeEach, expect, it, onTestFinished } from "vitest";
+import { createPictures } from "~/lib/pictures";
 import { createPostSaver } from "~/lib/save-post";
 import { databaseFrom, sampleDatabase } from "~/lib/test-database";
+import { fakeBucket, fakeImages } from "~/lib/test-pictures";
 import { createDeleting } from "~/mcp/deleting";
 import { QUERIES, type Tables, toFiles } from "./files.ts";
 
@@ -51,7 +53,13 @@ async function folderWith(files: Map<string, string>): Promise<string> {
 }
 
 const backupOf = async (database: D1Database) => folderWith(await filesOf(database));
-const listed = (database: D1Database) => createDeleting(database, async () => saverOf(database)).list();
+const deletingIn = (database: D1Database) =>
+  createDeleting(
+    database,
+    async () => saverOf(database),
+    createPictures({ db: database, bucket: fakeBucket().bucket, images: fakeImages({ width: 10, height: 10 }).images }),
+  );
+const listed = (database: D1Database) => deletingIn(database).list();
 
 const addPicture = () =>
   db
@@ -80,7 +88,7 @@ it("keeps deleted content, which can still be brought back", async () => {
   const draft = { slug: "seen", title: "Another", description: "D", markdown: "M" };
   await expect(saverOf(loaded).createDrafts([{ locale: "en", draft }])).rejects.toThrow(/Readers once saw “About seen”/);
 
-  await createDeleting(loaded, async () => saverOf(loaded)).bringBack(deleted!.copy);
+  await deletingIn(loaded).bringBack(deleted!.copy);
   expect((await filesOf(loaded)).get("posts/en/seen.md")).toContain('firstPubDate: 2026-06-01T10:00:00.000Z\ntags: ["laravel", "edge"]');
   expect(await listed(loaded)).toEqual([]);
 });
@@ -123,9 +131,15 @@ it("keeps the records of pictures without their upload links", async () => {
 
   const folder = await folderWith(new Map([...files, [picture.address, "WebP"]]));
   const loaded = await databaseFrom(folder, folder);
-  expect((await loaded.prepare("SELECT * FROM pictures").all()).results).toEqual([
+  expect((await loaded.prepare("SELECT address, width, height, file_name, created_at, upload_link FROM pictures").all()).results).toEqual([
     { address: picture.address, width: 800, height: 600, file_name: picture.fileName, created_at: picture.storedAt, upload_link: null },
   ]);
+});
+
+it("leaves out a picture that is being deleted", async () => {
+  await addPicture();
+  await db.prepare("UPDATE pictures SET deleting_since = '2026-06-02T10:00:00.000Z'").all();
+  expect((await filesOf(db)).has("pictures.json")).toBe(false);
 });
 
 it("names a picture whose file is missing", async () => {

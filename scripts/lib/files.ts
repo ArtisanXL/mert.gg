@@ -20,7 +20,7 @@ export const QUERIES = {
   topicTexts: `SELECT topic_slug, locale, title, description, intro FROM topic_texts`,
   pages: "SELECT locale, slug, body FROM pages ORDER BY locale, slug",
   pictures: `SELECT address, width, height, file_name AS fileName, created_at AS storedAt
-               FROM pictures ORDER BY created_at, address`,
+               FROM pictures WHERE deleting_since IS NULL ORDER BY created_at, address`,
   deleted: `SELECT d.kind, d.subject, d.address, d.revision, d.was_published, c.created_at, c.body
               FROM deleted_content d JOIN previous_copies c ON c.id = d.copy ORDER BY d.copy`,
 };

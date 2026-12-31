@@ -39,7 +39,7 @@ pnpm content:export --remote   # owner only: a backup of the live content in con
 
 `content:import` updates existing rows, so it is safe to run again. Without a `content/` folder it loads `sample-content/`. `--dry-run` only checks the files.
 
-The backup holds posts with their first publish date, pages, topics, tags, pictures with their files, and deleted content of every kind. It leaves out upload links, schedules, proposals, other previous copies and share images. The files for pictures and deleted content are only there when there are any, and the sample has none. A new table that would be missed after losing the database has to be added to the export (`QUERIES` and `toFiles` in `scripts/lib/files.ts`, and the names that `scripts/export-content.ts` replaces) and to the import (`readContent` and `toStatements`).
+The backup holds posts with their first publish date, pages, topics, tags, pictures with their files, and deleted content of every kind. It leaves out pictures that are being deleted, upload links, schedules, proposals, other previous copies and share images. The files for pictures and deleted content are only there when there are any, and the sample has none. A new table that would be missed after losing the database has to be added to the export (`QUERIES` and `toFiles` in `scripts/lib/files.ts`, and the names that `scripts/export-content.ts` replaces) and to the import (`readContent` and `toStatements`).
 
 - `content/posts/{tr,en}/<slug>.md`: posts. `translationKey` links the two languages.
 - `content/pages/{tr,en}/*.json`: text of the home, about, CV and colophon pages. Both languages need the same fields.
