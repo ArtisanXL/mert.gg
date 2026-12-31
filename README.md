@@ -31,7 +31,7 @@ The site is then at `http://localhost:4321`. It shows "mert.gg" as the author. T
 
 ### The MCP server
 
-`src/mcp/` lets Claude read the content: posts (drafts included), pages, topics and tags. It can't change anything yet. On the live site it answers only at `https://mcp.mert.gg`, and only to the owner, who signs in through [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/).
+`src/mcp/` lets Claude read the content (posts with their drafts, pages, topics and tags), write drafts and add tags. It can't change anything readers see yet. A draft opens at `/preview/<language>/<slug>/` on the same hostname, looking as it would on the site. On the live site it answers only at `https://mcp.mert.gg`, and only to the owner, who signs in through [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/).
 
 While `pnpm dev` runs, it is at `http://mcp.localhost:4321/`, reads the local database and asks for no sign-in. To connect Claude Code:
 

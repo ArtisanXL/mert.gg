@@ -7,7 +7,7 @@
  * refuses that, and D1 undoes the whole batch.
  */
 import type { Locale } from "~/i18n";
-import { countWords, fieldProblems, linkProblems } from "./content-checks.ts";
+import { countWords, fieldProblems, linkProblems, slugProblems } from "./content-checks.ts";
 import type { OgRenderInput } from "./share-image-drawing.ts";
 import { shareImageKey, TAGS_ON_IMAGE } from "./share-image.ts";
 
@@ -25,7 +25,7 @@ export interface PostFields {
   image: string | null;
 }
 
-type Status = "draft" | "published";
+export type Status = "draft" | "published";
 
 export type NewDraft = Pick<PostFields, "slug" | "title" | "description" | "markdown"> & Partial<PostFields>;
 export type PostChange = Partial<PostFields & { status: Status }>;
@@ -93,15 +93,13 @@ const POST_JSON = `json_object(
   'canonical', p.canonical_url, 'image', p.image, 'status', p.status,
   'publishedAt', p.published_at, 'revisedAt', p.revised_at, 'firstPublishedAt', p.first_published_at)`;
 
-const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 function checkFields(post: PostFields): void {
   const { slug, markdown, translationKey, canonical, image, ...rest } = post;
   const optional = Object.entries({ translationKey, canonical, image }).filter(([, value]) => value !== null);
   const problems = fieldProblems({ ...rest, ...Object.fromEntries(optional), draft: true });
-  if (!SLUG.test(slug)) problems.push('"slug" can only have a-z, 0-9 and single hyphens between them');
+  problems.push(...slugProblems(slug));
   if (new Set(post.tags).size !== post.tags.length) problems.push('"tags" has the same tag twice');
   if (markdown.trim() === "") problems.push('"markdown" is empty');
   if (problems.length > 0) throw new SaveRefused("invalid", problems.join(", "));
@@ -124,13 +122,14 @@ const fieldsOf = (post: PostFields): PostFields => ({
 const named = <T extends object>(change: T) =>
   Object.fromEntries(Object.entries(change).filter(([, value]) => value !== undefined)) as T;
 
-function refusal(error: unknown, address: string): unknown {
+/** `changed` names what could have been changed by someone else, `taken` the new address. */
+function refusal(error: unknown, { changed, taken }: { changed: string; taken: string }): unknown {
   const message = error instanceof Error ? error.message : "";
   if (message.includes("previous_copies.body")) {
-    return new SaveRefused("changed", `${address} was changed in the meantime. Read it again first.`);
+    return new SaveRefused("changed", `${changed} was changed in the meantime. Read it again first.`);
   }
   if (message.includes("posts.locale, posts.slug")) {
-    return new SaveRefused("address taken", `There is already a post at ${address}.`);
+    return new SaveRefused("address taken", `There is already a post at ${taken}.`);
   }
   return error;
 }
@@ -193,46 +192,112 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
     }
   }
 
-  return {
-    /** Adds a post that readers don't see yet. */
-    async createDraft(locale: Locale, draft: NewDraft): Promise<SavedPost> {
-      const post = fieldsOf({
-        tags: [], translationKey: null, featured: false, noindex: false, canonical: null, image: null,
-        ...named(draft),
-      });
-      checkFields(post);
-      await checkLinks(locale, post, 0);
-      const html = await render(post.markdown);
-      const [added] = await db
-        .batch<{ id: number }>([
+  /** D1 doesn't say which of several new posts was refused. */
+  async function takenAddress(posts: { locale: Locale; slug: string }[]): Promise<string> {
+    const { results } = await db
+      .prepare("SELECT locale || '/' || slug AS address FROM posts WHERE locale || '/' || slug IN (SELECT value FROM json_each(?1))")
+      .bind(JSON.stringify(posts.map(({ locale, slug }) => `${locale}/${slug}`)))
+      .all<{ address: string }>();
+    return results.map(({ address }) => address).join(" and ");
+  }
+
+  /** Writes the previous copy, or stops the batch when the post is not at that revision any more. */
+  const copyStatement = ({ id, revision }: PostRef) =>
+    db
+      .prepare(
+        `INSERT INTO previous_copies (kind, subject, body)
+         VALUES ('post', ?3, (SELECT ${POST_JSON} FROM posts p WHERE p.id = ?1 AND p.revision = ?2))`,
+      )
+      .bind(id, revision, String(id));
+
+  const linkStatements = (counterpart: PostRef | undefined, translationKey: string | null) =>
+    counterpart
+      ? [
+          copyStatement(counterpart),
           db
             .prepare(
-              `INSERT INTO posts (locale, slug, title, description, content_md, content_html, word_count,
-                                  translation_key, is_featured, noindex, canonical_url, image, status)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 'draft') RETURNING id`,
+              `UPDATE posts SET translation_key = ?2, revision = revision + 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?1`,
             )
-            .bind(
-              locale, post.slug, post.title, post.description, post.markdown, html, countWords(post.markdown),
-              post.translationKey, Number(post.featured), Number(post.noindex), post.canonical, post.image,
-            ),
-          tagStatement(locale, post),
-        ])
-        .catch((error) => {
-          throw refusal(error, `${locale}/${post.slug}`);
-        });
-      return {
-        id: added!.results[0]!.id, revision: 1, locale, slug: post.slug, status: "draft",
-        publishedAt: null, revisedAt: null, shareImage: "not needed", pageCache: "not needed",
-      };
-    },
+            .bind(counterpart.id, translationKey),
+        ]
+      : [];
+
+  /** Stops the batch, with an empty previous copy, when a save at the same time linked another post of this language. */
+  const oneCounterpartStatement = (locale: Locale, { translationKey }: PostFields) =>
+    db
+      .prepare(
+        `INSERT INTO previous_copies (kind, subject, body)
+         SELECT 'post', '', NULL WHERE (SELECT count(*) FROM posts WHERE translation_key = ?1 AND locale = ?2) > 1`,
+      )
+      .bind(translationKey, locale);
+
+  async function prepareDraft(locale: Locale, draft: NewDraft) {
+    const post = fieldsOf({
+      tags: [], translationKey: null, featured: false, noindex: false, canonical: null, image: null,
+      ...named(draft),
+    });
+    checkFields(post);
+    await checkLinks(locale, post, 0);
+    const html = await render(post.markdown);
+    return {
+      locale,
+      slug: post.slug,
+      translationKey: post.translationKey,
+      insert: db
+        .prepare(
+          `INSERT INTO posts (locale, slug, title, description, content_md, content_html, word_count,
+                              translation_key, is_featured, noindex, canonical_url, image, status)
+           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 'draft') RETURNING id`,
+        )
+        .bind(
+          locale, post.slug, post.title, post.description, post.markdown, html, countWords(post.markdown),
+          post.translationKey, Number(post.featured), Number(post.noindex), post.canonical, post.image,
+        ),
+      after: [tagStatement(locale, post), oneCounterpartStatement(locale, post)],
+    };
+  }
+
+  /**
+   * Adds posts that readers don't see yet: all of them or none.
+   *
+   * `counterpart` is an existing post that gets the translation key of the first one.
+   */
+  async function createDrafts(
+    drafts: { locale: Locale; draft: NewDraft }[],
+    { counterpart }: { counterpart?: PostRef } = {},
+  ): Promise<SavedPost[]> {
+    const prepared = await Promise.all(drafts.map(({ locale, draft }) => prepareDraft(locale, draft)));
+    const results = await db
+      .batch<{ id: number }>([
+        ...prepared.map(({ insert }) => insert),
+        ...prepared.flatMap(({ after }) => after),
+        ...linkStatements(counterpart, prepared[0]?.translationKey ?? null),
+      ])
+      .catch(async (error) => {
+        throw refusal(error, { changed: "The counterpart", taken: await takenAddress(prepared) });
+      });
+    return prepared.map(({ locale, slug }, i) => ({
+      id: results[i]!.results[0]!.id, revision: 1, locale, slug, status: "draft",
+      publishedAt: null, revisedAt: null, shareImage: "not needed", pageCache: "not needed",
+    }));
+  }
+
+  return {
+    createDrafts,
 
     /**
      * Changes a post, publishes it or takes it back to draft.
      *
      * `revised` says that the post now tells readers something else, and is not
      * just a corrected typo. Only then does the revised date move.
+     *
+     * `counterpart` is an existing post that gets the translation key of this one.
      */
-    async change({ id, revision }: PostRef, change: PostChange, { revised }: { revised: boolean }): Promise<SavedPost> {
+    async change(
+      { id, revision }: PostRef,
+      change: PostChange,
+      { revised, counterpart }: { revised: boolean; counterpart?: PostRef },
+    ): Promise<SavedPost> {
       const row = await db
         .prepare(`SELECT p.revision, ${POST_JSON} AS body FROM posts p WHERE p.id = ?1`)
         .bind(id)
@@ -268,12 +333,7 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
 
       await db
         .batch([
-          db
-            .prepare(
-              `INSERT INTO previous_copies (kind, subject, body)
-               VALUES ('post', ?3, (SELECT ${POST_JSON} FROM posts p WHERE p.id = ?1 AND p.revision = ?2))`,
-            )
-            .bind(id, revision, String(id)),
+          copyStatement({ id, revision }),
           db
             .prepare(
               `UPDATE posts SET slug = ?2, title = ?3, description = ?4, content_md = ?5, content_html = ?6,
@@ -289,9 +349,14 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
             ),
           db.prepare("DELETE FROM post_tags WHERE post_id = ?1").bind(id),
           tagStatement(locale, post),
+          oneCounterpartStatement(locale, post),
+          ...linkStatements(counterpart, post.translationKey),
         ])
         .catch((error) => {
-          throw refusal(error, `${locale}/${post.slug}`);
+          throw refusal(error, {
+            changed: counterpart ? `${address} or its counterpart` : address,
+            taken: `${locale}/${post.slug}`,
+          });
         });
 
       const shown = ({ tags }: PostFields) => tags.slice(0, TAGS_ON_IMAGE);
@@ -311,3 +376,5 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
     },
   };
 }
+
+export type PostSaver = ReturnType<typeof createPostSaver>;
