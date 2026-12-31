@@ -128,7 +128,8 @@ describe("tools", () => {
       "get_page", "get_post", "list_pages", "list_posts", "list_previous_copies", "list_tags", "list_topics",
     ]);
     expect(names(({ readOnlyHint, destructiveHint }) => !readOnlyHint && destructiveHint === false)).toEqual([
-      "add_tag", "create_draft", "edit_draft", "propose_post_change", "propose_return", "propose_tag_names",
+      "add_tag", "create_draft", "edit_draft", "propose_new_topic", "propose_page_change", "propose_post_change", "propose_return", "propose_tag_names",
+      "propose_topic_change", "propose_topic_order",
     ]);
     expect(names(({ readOnlyHint, destructiveHint }) => !readOnlyHint && destructiveHint !== false)).toEqual(["apply_proposal"]);
   });
@@ -306,12 +307,12 @@ describe("changing what readers see", () => {
     expect(await use("apply_proposal", { proposal: value.proposal })).toMatchObject({ isError: true, value: expect.stringContaining("already applied") });
   });
 
-  it("lists the previous copies of either a post or a tag", async () => {
+  it("lists the previous copies of one thing", async () => {
     const { value } = await use("propose_tag_names", { slug: "edge", en: "The edge" });
     await use("apply_proposal", { proposal: value.proposal });
     expect((await use("list_previous_copies", { tag: "edge" })).value).toMatchObject([{ tr: "Edge", en: "Edge", thenChanged: ["en"] }]);
     expect((await use("list_previous_copies", { post: { locale: "en", slug: "sample-post" } })).value).toEqual([]);
-    expect((await use("list_previous_copies", {})).value).toContain("either a post or a tag");
+    expect((await use("list_previous_copies", {})).value).toContain("Give one of");
     expect((await use("propose_return", { copy: 99 })).value).toContain("no previous copy 99");
   });
 });

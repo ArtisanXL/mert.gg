@@ -1,5 +1,6 @@
 /** Adds and renames tags. */
 import { slugProblems } from "./content-checks.ts";
+import { saveKeepingCopy } from "./previous-copy.ts";
 import { SaveRefused } from "./save-post.ts";
 
 export interface NewTag {
@@ -58,24 +59,20 @@ export function planTag(before: TagState, names: { tr?: string; en?: string }): 
  * still have the old name afterwards: see `tagRenamed` in `save-post.ts`.
  */
 export async function renameTag(db: D1Database, tag: TagState, alongside: D1PreparedStatement[] = []): Promise<void> {
-  await db
-    .batch([
-      db
-        .prepare(
-          `INSERT INTO previous_copies (kind, subject, body)
-           VALUES ('tag', ?3, (SELECT json_object('slug', slug, 'tr', label_tr, 'en', label_en)
-                                 FROM tags WHERE id = ?1 AND revision = ?2))`,
-        )
-        .bind(tag.id, tag.revision, String(tag.id)),
+  await saveKeepingCopy(
+    db,
+    {
+      kind: "tag",
+      subject: String(tag.id),
+      name: tag.slug,
+      body: "SELECT json_object('slug', slug, 'tr', label_tr, 'en', label_en) FROM tags WHERE id = ? AND revision = ?",
+      params: [tag.id, tag.revision],
+    },
+    [
       db
         .prepare("UPDATE tags SET label_tr = ?2, label_en = ?3, revision = revision + 1 WHERE id = ?1")
         .bind(tag.id, tag.tr, tag.en),
       ...alongside,
-    ])
-    .catch((error: unknown) => {
-      if (error instanceof Error && error.message.includes("previous_copies.body")) {
-        throw new SaveRefused("changed", `The tag ${tag.slug} was changed in the meantime. Propose it again.`);
-      }
-      throw error;
-    });
+    ],
+  );
 }
