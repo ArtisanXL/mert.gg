@@ -27,6 +27,8 @@ interface Found extends PostRef {
 
 export const addressOf = ({ locale, slug }: PostAddress) => `${locale}/${slug}`;
 
+export const noPost = (address: PostAddress) => `There is no post ${addressOf(address)}. See list_posts.`;
+
 /** Each text to find has to be there exactly once, so that nothing else changes. */
 function replaceInText(markdown: string, replacements: Replacement[]): string {
   return replacements.reduce((text, { find, replaceWith }) => {
@@ -44,7 +46,7 @@ export async function findPost(db: D1Database, address: PostAddress): Promise<Fo
     .prepare("SELECT id, revision, status, translation_key AS translationKey, content_md AS markdown FROM posts WHERE locale = ? AND slug = ?")
     .bind(address.locale, address.slug)
     .first<Found>();
-  if (!post) throw new SaveRefused("missing", `There is no post ${addressOf(address)}. See list_posts.`);
+  if (!post) throw new SaveRefused("missing", noPost(address));
   return post;
 }
 

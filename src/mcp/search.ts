@@ -1,6 +1,7 @@
 /** Finds posts by the words in them. It reads every post and compares here, because there are only tens of them. */
 import type { Locale } from "~/i18n";
 import type { Status } from "~/lib/save-post";
+import { findBestSentence, fold } from "./words.ts";
 
 interface PostRow {
   locale: Locale;
@@ -12,10 +13,6 @@ interface PostRow {
   content_md: string;
 }
 
-/** Makes case, Turkish letters and marks not matter. The order counts: lower-casing "İ" first leaves a loose dot behind. */
-const fold = (text: string) =>
-  text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replaceAll("ı", "i").replace(/[‘’]/g, "'");
-
 const isLetterOrDigit = (character: string | undefined) => character !== undefined && /[\p{L}\p{N}]/u.test(character);
 
 /** Whether a word of the folded text starts with the search word. */
@@ -26,51 +23,13 @@ function startsWord(text: string, word: string): boolean {
   return false;
 }
 
-/** The sentences of one line of prose. A code span inside it is never split. */
-function splitLine(line: string): string[] {
-  const withoutCode = line.replace(/(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)/g, (code) => "x".repeat(code.length));
-  const starts = [0, ...Array.from(withoutCode.matchAll(/[.?!…]\s+/g), (end) => end.index + end[0].length)];
-  return starts.map((start, index) => line.slice(start, starts[index + 1]));
-}
-
-/** The sentences of a Markdown text as written. In a code block, fenced or indented, every line is one. */
-function toSentences(markdown: string): string[] {
-  let fence: string | undefined;
-  let inList = false;
-  let mayIndentCode = true;
-  const sentences = markdown.split(/\r?\n/).flatMap((line) => {
-    const [, marks, rest] = /^(?:\s|>|[-*+]\s|\d+[.)]\s)*(`{3,}|~{3,})(.*)$/.exec(line) ?? [];
-    if (fence) {
-      if (marks?.startsWith(fence) && !rest!.trim()) fence = undefined;
-      return [line];
-    }
-    if (marks && !(marks.startsWith("`") && rest!.includes("`"))) {
-      fence = marks;
-      return [line];
-    }
-    if (!line.trim()) {
-      mayIndentCode = true;
-      return [];
-    }
-    if (mayIndentCode && !inList && /^(?: {4}|\t)/.test(line)) return [line];
-    if (/^\s*(?:[-*+]|\d+[.)])\s/.test(line)) inList = true;
-    else if (mayIndentCode && /^\S/.test(line)) inList = false;
-    mayIndentCode = false;
-    return splitLine(line);
-  });
-  return sentences.map((sentence) => sentence.trim()).filter(Boolean);
-}
-
 /** The first sentence with the most search words. Without any in the text, the description if it has one, else the title. */
 function findSentence(post: PostRow, words: string[]): string {
-  let best = "";
-  let most = 0;
-  for (const sentence of toSentences(post.content_md)) {
+  const best = findBestSentence(post.content_md, (sentence) => {
     const folded = fold(sentence);
-    const count = words.filter((word) => folded.includes(word)).length;
-    if (count > most) [best, most] = [sentence, count];
-  }
-  if (best) return best;
+    return words.filter((word) => folded.includes(word)).length;
+  });
+  if (best !== undefined) return best;
   const description = fold(post.description);
   return words.some((word) => description.includes(word)) ? post.description : post.title;
 }
