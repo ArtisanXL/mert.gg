@@ -391,6 +391,36 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
       };
     },
 
+    /** Drops the cached pages after a change to something other than a post. */
+    clearPages: clear,
+
+    /**
+     * Makes the HTML and the share image of a post again, and changes nothing else.
+     *
+     * A post that is saved at the same time gets both from that save, so this leaves it alone.
+     */
+    async refresh(id: number): Promise<{ address: string; outcome: "done" | "failed" } | undefined> {
+      const row = await db
+        .prepare(`SELECT p.revision, ${POST_JSON} AS body FROM posts p WHERE p.id = ?1`)
+        .bind(id)
+        .first<{ revision: number; body: string }>();
+      if (!row) return undefined;
+      const post = JSON.parse(row.body) as PostState;
+      const address = `${post.locale}/${post.slug}`;
+      try {
+        const updated = await db
+          .prepare("UPDATE posts SET content_html = ?3 WHERE id = ?1 AND revision = ?2 RETURNING id")
+          .bind(id, row.revision, await render(post.markdown))
+          .first();
+        const hasDrawnImage = post.status === "published" && !post.image;
+        const outcome = updated && hasDrawnImage ? await drawShareImage(post.locale, post) : "done";
+        return { address, outcome: outcome === "failed" ? "failed" : "done" };
+      } catch (error) {
+        console.error(error);
+        return { address, outcome: "failed" };
+      }
+    },
+
     /** Draws the share images that show a renamed tag, and drops the cached pages. */
     async tagRenamed(tagId: number): Promise<{ shareImages: { drawn: string[]; failed: string[] }; pageCache: Outcome }> {
       const { results } = await db

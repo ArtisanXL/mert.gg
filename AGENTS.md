@@ -45,7 +45,7 @@ pnpm og                # after adding a post: draws its share image into local R
 - `content/drafts/`: not imported, so it exists only on that computer.
 - `sample-content/`: made-up text with the same files and every page field. `src/lib/store.ts` takes its types from it.
 
-In the Worker, save posts only through `src/lib/save-post.ts`. It keeps the previous copy, refuses a save based on an old revision, and holds the rules for dates and addresses.
+In the Worker, save posts only through `src/lib/save-post.ts`. It keeps the previous copy, refuses a save based on an old revision, and holds the rules for dates and addresses. Tags, pages and topics have `save-tag.ts`, `save-page.ts` and `save-topic.ts` next to it.
 
 The site shows drafts to any request on the MCP hostname, so `src/mcp/index.ts` hands it one only after the sign-in check and marks the answer as not to be cached.
 

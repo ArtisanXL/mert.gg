@@ -4,27 +4,49 @@
  * seen the difference.
  */
 import { createTwoFilesPatch, OMIT_HEADERS } from "diff";
+import { type Locale, LOCALES } from "~/i18n";
 import { FEATURED_ON_HOME } from "~/lib/posts";
 import {
   POST_JSON, type PostChange, type PostRef, type PostSaver, type PostState, SaveRefused, type SavedPost, type Status,
 } from "~/lib/save-post";
+import { changeText, findPage, type PageChange, type PageSlug, type PageState, type PageTexts, planPage, savePage } from "~/lib/save-page";
 import { findTag, planTag, renameTag, type TagState } from "~/lib/save-tag";
+import {
+  addTopic, findTopic, type NewTopic, ORDER_SUBJECT, planNewTopic, planOrder, planTopic, saveOrder, saveTopic,
+  type TopicChange, type TopicFields, topicOrder, type TopicState,
+} from "~/lib/save-topic";
+import { isInTopic } from "~/lib/topics";
 import { addressOf, findPost, type PostAddress, toPostChange, type WantedChange } from "./post-changes.ts";
 
 const LASTS_MINUTES = 60;
 
+/** How long one call goes on refreshing. A request may use 30 seconds of CPU time, and one post takes far less than the rest. */
+const REFRESH_SECONDS = 15;
+
 type Stored =
   | { kind: "post"; post: PostRef; change: PostChange; revised: boolean; counterpart?: PostRef }
-  /** The new names, with the revision they were made from. */
-  | { kind: "tag"; tag: TagState };
+  /** The new content, with the revision it was made from. */
+  | { kind: "tag"; tag: TagState }
+  | { kind: "page"; page: PageState }
+  | { kind: "topic"; topic: TopicState }
+  | { kind: "new topic"; topic: NewTopic }
+  | { kind: "topic order"; before: string[]; after: string[] }
+  /** The posts that are still to be done. */
+  | { kind: "refresh"; posts: number[] };
+
+type CopyKind = "post" | "page" | "topic" | "tag";
 
 export type Applied =
   | { kind: "post"; post: SavedPost }
-  | ({ kind: "tag"; tag: string } & Awaited<ReturnType<PostSaver["tagRenamed"]>>);
+  | ({ kind: "tag"; tag: string } & Awaited<ReturnType<PostSaver["tagRenamed"]>>)
+  | { kind: "page"; page: PageSlug; pageCache: SavedPost["pageCache"] }
+  | { kind: "topic"; topic: string; pageCache: SavedPost["pageCache"] }
+  | { kind: "topic order"; order: string[]; pageCache: SavedPost["pageCache"] }
+  | { kind: "refresh"; refreshed: number; failed: string[]; left: number; pageCache: SavedPost["pageCache"]; next?: string };
 
 interface Copy {
   id: number;
-  kind: string;
+  kind: CopyKind;
   subject: string;
   body: string;
   created_at: string;
@@ -36,6 +58,17 @@ const PLAIN_FIELDS = ["status", "slug", "title", "description", "tags", "feature
 const RETURNED_FIELDS = ["title", "description", "markdown", "tags", "featured", "noindex", "canonical", "image"] as const;
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** Names of the fields that differ. Those of one language are named as `tr.title`. */
+const changedFields = (before: Record<string, unknown>, after: Record<string, unknown>): string[] =>
+  Object.keys(before).flatMap((key) => {
+    const [was, is] = [before[key], after[key]];
+    if (isObject(was) && isObject(is)) return changedFields(was, is).map((inner) => `${key}.${inner}`);
+    return same(was, is) ? [] : [key];
+  });
 
 const textDifference = (before: string, after: string) =>
   createTwoFilesPatch("", "", `${before}\n`, `${after}\n`, "", "", { context: 2, headerOptions: OMIT_HEADERS });
@@ -127,21 +160,106 @@ export function createProposals(db: D1Database, loadSaver: () => Promise<PostSav
     };
   }
 
-  async function copiesOf(kind: "post" | "tag", id: number, current: string) {
+  async function proposePage(before: PageState, texts: PageTexts) {
+    const after = planPage(before, texts);
+    const lines = (text: unknown) => JSON.stringify(text, null, 2);
+    const difference = Object.fromEntries(
+      LOCALES.filter((locale) => !same(before.texts[locale], after.texts[locale]))
+        .map((locale) => [locale, textDifference(lines(before.texts[locale]), lines(after.texts[locale]))]),
+    );
+    return { ...(await store({ kind: "page", page: after })), page: before.slug, difference };
+  }
+
+  /** The published posts in each of the given topics. */
+  async function publishedIn<T extends Pick<TopicFields, "matchAll" | "matchAny">[]>(...topics: T) {
+    const { results } = await db
+      .prepare(
+        `SELECT p.locale || '/' || p.slug AS address,
+                (SELECT json_group_array(json_object('slug', t.slug)) FROM post_tags pt JOIN tags t ON t.id = pt.tag_id WHERE pt.post_id = p.id) AS tags
+           FROM posts p WHERE p.status = 'published' ORDER BY address`,
+      )
+      .all<{ address: string; tags: string }>();
+    return topics.map((topic) =>
+      results.filter(({ tags }) => isInTopic({ tags: JSON.parse(tags) }, topic)).map(({ address }) => address),
+    ) as { [K in keyof T]: string[] };
+  }
+
+  async function proposeOrder(after: string[]) {
+    const before = await topicOrder(db);
+    planOrder(before, after);
+    return { ...(await store({ kind: "topic order", before, after })), difference: { topicOrder: { from: before, to: after } } };
+  }
+
+  async function proposeTopic(before: TopicState, change: TopicChange) {
+    const after = await planTopic(db, before, change);
+    const [was, willBe] = await publishedIn(before, after);
+    const difference: Record<string, unknown> = {};
+    for (const field of ["matchAll", "matchAny"] as const) {
+      if (!same(before[field], after[field])) difference[field] = { from: before[field], to: after[field] };
+    }
+    for (const locale of LOCALES) {
+      for (const field of ["title", "description", "intro"] as const) {
+        const [from, to] = [before[locale][field], after[locale][field]];
+        if (from !== to) difference[`${locale}.${field}`] = { from, to };
+      }
+    }
+    return {
+      ...(await store({ kind: "topic", topic: after })),
+      topic: before.slug,
+      difference,
+      publishedPosts: {
+        count: willBe.length,
+        comeIn: willBe.filter((address) => !was.includes(address)),
+        dropOut: was.filter((address) => !willBe.includes(address)),
+      },
+    };
+  }
+
+  /** Does as many posts as fit in one request. What is left stays in the proposal, so that applying it again goes on from there. */
+  async function refresh(id: string, posts: number[], saver: PostSaver): Promise<Applied> {
+    const started = now().valueOf();
+    const waiting = [...posts];
+    const failedIds: number[] = [];
+    const failed: string[] = [];
+    let refreshed = 0;
+    while (waiting.length > 0 && now().valueOf() - started < REFRESH_SECONDS * 1000) {
+      const post = waiting.shift()!;
+      const result = await saver.refresh(post);
+      if (result?.outcome === "failed") {
+        failedIds.push(post);
+        failed.push(result.address);
+      } else if (result) {
+        refreshed++;
+      }
+      const left = [...waiting, ...failedIds];
+      await db
+        .prepare("UPDATE proposals SET change = ?2, applied_at = ?3 WHERE id = ?1")
+        .bind(id, JSON.stringify({ kind: "refresh", posts: left } satisfies Stored), left.length === 0 ? now().toISOString() : null)
+        .run();
+    }
+    const left = waiting.length + failedIds.length;
+    return {
+      kind: "refresh", refreshed, failed, left,
+      pageCache: await saver.clearPages(),
+      ...(left > 0 ? { next: "Apply the same proposal again to go on with the posts that are left." } : {}),
+    };
+  }
+
+  async function copiesOf(kind: CopyKind, subject: string, current: string) {
     const { results } = await db
       .prepare("SELECT * FROM previous_copies WHERE kind = ?1 AND subject = ?2 ORDER BY id DESC")
-      .bind(kind, String(id))
+      .bind(kind, subject)
       .all<Copy>();
     let next = JSON.parse(current) as Record<string, unknown>;
     return results.map((copy) => {
       const body = JSON.parse(copy.body) as Record<string, unknown>;
-      const changed = Object.keys(body).filter((key) => !same(body[key], next[key]));
+      const changed = changedFields(body, next);
       next = body;
-      const { title, status, tr, en } = body;
+      const { title, status, tr, en, order } = body;
       return {
         copy: copy.id,
         keptAt: `${copy.created_at.replace(" ", "T")}Z`,
-        ...(kind === "post" ? { title, status } : { tr, en }),
+        ...(kind === "post" ? { title, status } : kind === "tag" ? { tr, en } : { order }),
         thenChanged: changed,
       };
     });
@@ -164,15 +282,54 @@ export function createProposals(db: D1Database, loadSaver: () => Promise<PostSav
 
     tag: async (slug: string, names: { tr?: string; en?: string }) => proposeTag(await findTag(db, slug), names),
 
+    async page(slug: PageSlug, changes: Partial<Record<Locale, PageChange[]>>) {
+      const page = await findPage(db, slug);
+      return proposePage(page, { tr: changeText(page.texts.tr, changes.tr ?? []), en: changeText(page.texts.en, changes.en ?? []) });
+    },
+
+    topic: async (slug: string, change: TopicChange) => proposeTopic(await findTopic(db, slug), change),
+
+    async newTopic(wanted: NewTopic) {
+      const topic = await planNewTopic(db, wanted);
+      const [posts] = await publishedIn(topic);
+      return {
+        ...(await store({ kind: "new topic", topic })),
+        newTopic: topic,
+        publishedPosts: posts,
+        note: "It goes after the other topics. A topic can be changed later, but not removed.",
+      };
+    },
+
+    topicOrder: proposeOrder,
+
+    /** Makes the HTML and share images of every post again, after a change to how the site makes them. */
+    async refresh() {
+      const { results } = await db
+        .prepare("SELECT id, status = 'published' AND image IS NULL AS drawn FROM posts ORDER BY id")
+        .all<{ id: number; drawn: number }>();
+      if (results.length === 0) throw new SaveRefused("missing", "There are no posts.");
+      return {
+        ...(await store({ kind: "refresh", posts: results.map(({ id }) => id) })),
+        posts: results.length,
+        shareImages: results.filter(({ drawn }) => drawn).length,
+        note: "Words, dates and previous copies stay. Drafts get no share image, and an own share image is not touched.",
+      };
+    },
+
     async returnTo(copyId: number, { typo }: { typo: boolean }) {
       const copy = await db.prepare("SELECT * FROM previous_copies WHERE id = ?1").bind(copyId).first<Copy>();
       if (copy?.kind === "tag") {
         const { slug, tr, en } = JSON.parse(copy.body) as TagState;
         return proposeTag(await findTag(db, slug), { tr, en });
       }
-      if (copy?.kind !== "post") {
-        throw new SaveRefused("missing", `There is no previous copy ${copyId} of a post or tag. See list_previous_copies.`);
+      if (copy?.kind === "page") return proposePage(await findPage(db, copy.subject as PageSlug), JSON.parse(copy.body) as PageTexts);
+      if (copy?.kind === "topic" && copy.subject === ORDER_SUBJECT) {
+        const { order } = JSON.parse(copy.body) as { order: string[] };
+        const added = (await topicOrder(db)).filter((slug) => !order.includes(slug));
+        return proposeOrder([...order, ...added]);
       }
+      if (copy?.kind === "topic") return proposeTopic(await findTopic(db, copy.subject), JSON.parse(copy.body) as TopicFields);
+      if (!copy) throw new SaveRefused("missing", `There is no previous copy ${copyId}. See list_previous_copies.`);
       const id = Number(copy.subject);
       const revision = await db.prepare("SELECT revision FROM posts WHERE id = ?1").bind(id).first<number>("revision");
       if (revision === null) throw new SaveRefused("missing", "The post of this copy is not there any more.");
@@ -184,13 +341,19 @@ export function createProposals(db: D1Database, loadSaver: () => Promise<PostSav
     async copiesOfPost(address: PostAddress) {
       const { id } = await findPost(db, address);
       const current = await db.prepare(`SELECT ${POST_JSON} AS body FROM posts p WHERE p.id = ?1`).bind(id).first<string>("body");
-      return copiesOf("post", id, current!);
+      return copiesOf("post", String(id), current!);
     },
 
     async copiesOfTag(slug: string) {
       const tag = await findTag(db, slug);
-      return copiesOf("tag", tag.id, JSON.stringify(tag));
+      return copiesOf("tag", String(tag.id), JSON.stringify(tag));
     },
+
+    copiesOfPage: async (slug: PageSlug) => copiesOf("page", slug, JSON.stringify((await findPage(db, slug)).texts)),
+
+    copiesOfTopic: async (slug: string) => copiesOf("topic", slug, JSON.stringify(await findTopic(db, slug))),
+
+    copiesOfOrder: async () => copiesOf("topic", ORDER_SUBJECT, JSON.stringify({ order: await topicOrder(db) })),
 
     async apply(id: string): Promise<Applied> {
       const row = await db
@@ -204,10 +367,24 @@ export function createProposals(db: D1Database, loadSaver: () => Promise<PostSav
       }
       const change = JSON.parse(row.change) as Stored;
       const saver = await loadSaver();
+      if (change.kind === "refresh") return refresh(id, change.posts, saver);
       const alongside = [db.prepare("UPDATE proposals SET applied_at = ?2 WHERE id = ?1").bind(id, now().toISOString())];
       if (change.kind === "tag") {
         await renameTag(db, change.tag, alongside);
         return { kind: "tag", tag: change.tag.slug, ...(await saver.tagRenamed(change.tag.id)) };
+      }
+      if (change.kind === "page") {
+        await savePage(db, change.page, alongside);
+        return { kind: "page", page: change.page.slug, pageCache: await saver.clearPages() };
+      }
+      if (change.kind === "topic order") {
+        await saveOrder(db, change, alongside);
+        return { kind: "topic order", order: change.after, pageCache: await saver.clearPages() };
+      }
+      if (change.kind === "topic" || change.kind === "new topic") {
+        if (change.kind === "topic") await saveTopic(db, change.topic, alongside);
+        else await addTopic(db, change.topic, alongside);
+        return { kind: "topic", topic: change.topic.slug, pageCache: await saver.clearPages() };
       }
       const { post, change: fields, revised, counterpart } = change;
       return { kind: "post", post: await saver.change(post, fields, { revised, counterpart, alongside }) };
