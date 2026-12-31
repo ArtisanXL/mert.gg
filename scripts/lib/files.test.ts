@@ -47,6 +47,11 @@ it("leaves out what a post doesn't have", () => {
   );
 });
 
+it("keeps a draft without a publish date", () => {
+  const post = parsePost(toPostFile({ ...row, published_at: null, revised_at: null }), "en", "a");
+  expect(post).toMatchObject({ status: "draft", publishedAt: null, revisedAt: null });
+});
+
 it("names each column of a raw result", () => {
   const results = { columns: ["slug", "tr"], rows: [["a", "A"]] };
   expect(toRows({ success: true, results })).toEqual([{ slug: "a", tr: "A" }]);
