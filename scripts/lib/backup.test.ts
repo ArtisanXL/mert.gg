@@ -20,7 +20,7 @@ beforeEach(async () => {
 
 const saverOf = (database: D1Database) =>
   createPostSaver({
-    db: database, images: { put: async () => null as never, delete: async () => {} }, render: async (markdown) => markdown,
+    db: database, images: { put: async () => null as never, delete: async () => {} }, render: async (markdown) => ({ html: markdown, rawHtml: [] }),
     draw: async () => new Uint8Array([1]), clearPages: async () => {}, now: () => START,
   });
 
