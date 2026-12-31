@@ -17,7 +17,9 @@ import {
 } from "~/lib/save-topic";
 import { isInTopic } from "~/lib/topics";
 import { type AppliedDeletion, createDeleting, type Deletion } from "./deleting.ts";
+import type { FetchElsewhere } from "./fetch-picture.ts";
 import { addressOf, findPost, type PostAddress, toPostChange, type WantedChange } from "./post-changes.ts";
+import { checkBeforePublishing } from "./publish-checks.ts";
 import { type Counterpart, whatReadersGet } from "./what-readers-get.ts";
 
 const LASTS_MINUTES = 60;
@@ -89,7 +91,12 @@ function fieldDifference(before: PostState, after: PostState): Record<string, un
   return difference;
 }
 
-export function createProposals(db: D1Database, loadSaver: () => Promise<PostSaver>, now = () => new Date()) {
+export function createProposals(
+  db: D1Database,
+  loadSaver: () => Promise<PostSaver>,
+  fetchElsewhere: FetchElsewhere,
+  now = () => new Date(),
+) {
   const deleting = createDeleting(db, loadSaver);
 
   async function store(change: Stored): Promise<{ proposal: string; expires: string }> {
@@ -171,6 +178,15 @@ export function createProposals(db: D1Database, loadSaver: () => Promise<PostSav
     return comesOn.length + dropsOff.length > 0 ? { featuredOnHomePage: { comesOn, dropsOff } } : {};
   }
 
+  /** Everything that would go out, and what looks wrong with it. */
+  async function beforePublishing(post: PostState, saver: PostSaver, counterpart: Counterpart | null) {
+    const rendered = await saver.render(post.markdown);
+    return {
+      readersGet: await whatReadersGet(db, post, rendered, counterpart),
+      checks: await checkBeforePublishing(db, [{ post, html: rendered.html, counterpart }], fetchElsewhere),
+    };
+  }
+
   async function proposePost(proposed: Extract<Stored, { kind: "post" }>) {
     const { post, change, revised, counterpart } = proposed;
     const saver = await loadSaver();
@@ -205,7 +221,7 @@ export function createProposals(db: D1Database, loadSaver: () => Promise<PostSav
         after.revisedAt === null ? "none" : before.revisedAt === after.revisedAt ? `stays ${after.revisedAt}` : "moves to when this is applied",
       shareImage: drawAgain ? "is drawn again" : "stays",
       ...(await homePage(post.id, before, after)),
-      ...(publishes ? { readersGet: await whatReadersGet(db, after, await saver.render(after.markdown), linked) } : {}),
+      ...(publishes ? await beforePublishing(after, saver, linked) : {}),
       ...(publishes && before.firstPublishedAt
         ? { sinceLastPublished: await sinceLastPublished(post.id, after, linked?.address ?? null) }
         : {}),
