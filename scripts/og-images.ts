@@ -1,9 +1,9 @@
 /**
- * Draws the share image of every published post and puts it in R2.
+ * Draws the share images of published posts into local storage. On the live
+ * site the Worker draws them.
  *
- *   pnpm og            posts without an image, into local storage
- *   pnpm og --remote   the same for the live site
- *   --force            all of them, for example after a title changed
+ *   pnpm og    posts without an image
+ *   --force    all of them, for example after a title changed
  */
 import { spawnSync } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -16,17 +16,14 @@ import { contentDir, readContent } from "./lib/content.ts";
 import { renderOgPng } from "./lib/og-image.ts";
 
 const { values: options } = parseArgs({
-  options: { remote: { type: "boolean", default: false }, force: { type: "boolean", default: false } },
+  options: { force: { type: "boolean", default: false } },
 });
-
-// These images show the name.
-if (options.remote) await import("./require-author.ts");
 
 const root = join(import.meta.dirname, "..");
 const bucket = (config as { worker: { env: { SHARE_IMAGES: { name: string } } } }).worker.env.SHARE_IMAGES.name;
 
 function objects(...args: string[]): string {
-  const all = ["exec", "cf", "r2", "objects", ...args, "--bucket-name", bucket, ...(options.remote ? [] : ["--local"])];
+  const all = ["exec", "cf", "r2", "objects", ...args, "--bucket-name", bucket, "--local"];
   const { status, stdout } = spawnSync("pnpm", all, {
     cwd: root,
     encoding: "utf8",
@@ -51,7 +48,7 @@ function stored(): Set<string> {
   }
 }
 
-const { posts, tags } = await readContent(await contentDir(root, { sample: !options.remote }));
+const { posts, tags } = await readContent(await contentDir(root));
 const labels = new Map(tags.map((tag) => [tag.slug, tag]));
 const done = options.force ? new Set<string>() : stored();
 const folder = await mkdtemp(join(tmpdir(), "og-"));
@@ -71,4 +68,4 @@ try {
 } finally {
   await rm(folder, { recursive: true, force: true });
 }
-console.log(`${drawn} share images put in ${options.remote ? "the live bucket" : "local storage"}.`);
+console.log(`${drawn} share images put in local storage.`);

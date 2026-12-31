@@ -1,5 +1,5 @@
 /**
- * Writes what is in D1 to `content/`, to edit it there and import it again.
+ * Writes what is in D1 to `content/`: a backup of the live site, or content for a local one.
  *
  *   pnpm content:export --remote   from the live database
  *   pnpm content:export            from the local database
@@ -10,8 +10,7 @@ import { access, mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import config from "../cloudflare.config.ts";
-import { QUERIES, toFiles, toRows, type Tables } from "./lib/files.ts";
-import type { RawResult } from "./lib/live-posts.ts";
+import { QUERIES, type RawResult, toFiles, toRows, type Tables } from "./lib/files.ts";
 
 const { values: options } = parseArgs({
   options: { remote: { type: "boolean", default: false }, force: { type: "boolean", default: false } },
@@ -21,7 +20,7 @@ const root = join(import.meta.dirname, "..");
 const content = join(root, "content");
 const exists = await access(content).then(() => true, () => false);
 if (exists && !options.force) {
-  console.error("content/ is already here, and may hold changes that are not in D1 yet. Import them, or add --force to replace them.");
+  console.error("content/ is already here. Move it away to keep it, or add --force to replace it.");
   process.exit(1);
 }
 

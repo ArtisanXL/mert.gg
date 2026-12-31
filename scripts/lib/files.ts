@@ -1,5 +1,10 @@
 /** The way back from `content.ts`: turns what is in D1 into the files of `content/`. */
-import type { RawResult } from "./live-posts.ts";
+
+/** What `cf d1 raw` prints for one statement. */
+export interface RawResult {
+  success: boolean;
+  results: { columns: string[]; rows: unknown[][] };
+}
 
 type Row = Record<string, unknown>;
 
