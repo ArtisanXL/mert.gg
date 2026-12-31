@@ -29,6 +29,18 @@ pnpm dev
 
 The site is then at `http://localhost:4321`. It shows "mert.gg" as the author. To show a name and profile links, copy `.env.example` to `.env` and fill it in.
 
+### The MCP server
+
+`src/mcp/` lets Claude read the content: posts (drafts included), pages, topics and tags. It can't change anything yet. On the live site it answers only at `https://mcp.mert.gg`, and only to the owner, who signs in through [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/access-controls/).
+
+While `pnpm dev` runs, it is at `http://mcp.localhost:4321/`, reads the local database and asks for no sign-in. To connect Claude Code:
+
+```sh
+claude mcp add --transport http mert-gg-local http://mcp.localhost:4321/
+```
+
+If the address isn't found, add `127.0.0.1 mcp.localhost` to the hosts file of your computer.
+
 ## Commands
 
 | Command | What it does |
@@ -54,6 +66,8 @@ These work with the live site, and need `pnpm exec cf auth login` first. The las
 | `pnpm go-live` | First launch on a new account: fill the live database, check it, deploy (`--local` rehearses) |
 
 The author's name and profile links are built into the site. `.env` is not in git, so the automatic deploy needs the same three values (`AUTHOR_NAME`, `AUTHOR_TWITTER`, `AUTHOR_LINKEDIN`) as build variables. Without them the site shows "mert.gg" as the author and leaves the two links out. After changing a value, deploy again.
+
+The MCP server needs two more build variables from the Access application in front of it: `ACCESS_TEAM_DOMAIN` and `ACCESS_AUDIENCE`. Without both it refuses every request.
 
 ## Write a post
 
@@ -91,6 +105,7 @@ migrations/     D1 schema
 public/         Icons, served as they are
 scripts/        Content import and export, share images, first launch
 src/            The Astro site: pages, layouts, components, texts in both languages
+src/mcp/        The MCP server: sign-in check and the tools Claude uses
 docs/           Design notes and guides for coding agents
 cloudflare.config.ts    Worker name, address, database and image bucket
 ```

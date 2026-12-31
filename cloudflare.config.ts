@@ -7,9 +7,9 @@ export default defineConfig({
 		compatibilityFlags: [
 			"global_fetch_strictly_public",
 		],
-		entrypoint: "@astrojs/cloudflare/entrypoints/server",
-		// mert.gg is the only production address, so web.<subdomain>.workers.dev stays off.
-		domains: ["mert.gg"],
+		entrypoint: "./src/worker.ts",
+		// The site and its MCP server. web.<subdomain>.workers.dev stays off.
+		domains: ["mert.gg", "mcp.mert.gg"],
 		workersDev: false,
 		// Branch previews get a public workers.dev link. Each production version gets one too.
 		// Both use the D1 database and R2 bucket below, which are the live ones.
