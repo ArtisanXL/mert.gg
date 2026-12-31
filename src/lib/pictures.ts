@@ -13,12 +13,17 @@ const ACCEPTED = "JPEG, PNG, GIF, WebP, HEIC and TIFF are accepted.";
 const TOO_LARGE = "The picture is too large for Cloudflare: at most 12,000 pixels on a side and 100 megapixels, all frames of an animation together.";
 const UNREADABLE = "Cloudflare could not read the picture. The file may be damaged.";
 
+/** Claude takes at most about 150,000 characters in one answer, and base64 turns three bytes into four. */
+const VIEW_BYTES = 105_000;
+/** Numbers of pixels to try, for a picture with more bytes than that. By area, so that a tall screenshot stays readable. */
+const VIEW_AREAS = [1_080_000, 480_000, 200_000];
+
 /** What Cloudflare's error codes mean for the owner. Any other code is a fault. */
 const REASONS: Record<number, string> = {
   9402: TOO_LARGE,
   9412: UNREADABLE,
   9413: TOO_LARGE,
-  9422: "Cloudflare's free transformations of this month are used up, so no picture can be added until next month.",
+  9422: "Cloudflare's free transformations of this month are used up. They start again next month.",
   9520: UNREADABLE,
   9522: TOO_LARGE,
   9523: UNREADABLE,
@@ -34,6 +39,12 @@ export interface StoredPicture {
   address: string;
   width: number;
   height: number;
+}
+
+export interface ListedPicture extends StoredPicture {
+  /** What the file was called where it came from. */
+  fileName: string | null;
+  storedAt: string;
 }
 
 export interface PictureTools {
@@ -95,23 +106,34 @@ const fits = (after: StillWebp, before: { width: number; height: number }) =>
   Math.max(after.width, after.height) <= Math.max(before.width, before.height) &&
   Math.min(after.width, after.height) <= Math.min(before.width, before.height);
 
-async function convert(images: PictureTools["images"], bytes: Uint8Array<ArrayBuffer>): Promise<StillWebp> {
-  const stream = () => new Blob([bytes]).stream();
-  const before = await explained(() => images.info(stream()));
-  if (!("width" in before)) throw refuse(UNREADABLE);
-  if (Math.max(before.width, before.height) > LIMITS.side || before.width * before.height > LIMITS.area) throw refuse(TOO_LARGE);
-  const converted = await explained(async () => {
+/** Makes a still WebP that is at most this wide. */
+const toWebp = (images: PictureTools["images"], bytes: Uint8Array<ArrayBuffer>, { width, quality }: { width: number; quality?: number }) =>
+  explained(async () => {
     const result = await images
-      .input(stream())
-      .transform({ width: MAX_WIDTH, fit: "scale-down" })
-      .output({ format: "image/webp", anim: false });
+      .input(new Blob([bytes]).stream())
+      .transform({ width, fit: "scale-down" })
+      .output({ format: "image/webp", anim: false, ...(quality ? { quality } : {}) });
     return new Uint8Array(await result.response().arrayBuffer());
   });
-  const after = cleanWebp(converted);
+
+async function convert(images: PictureTools["images"], bytes: Uint8Array<ArrayBuffer>): Promise<StillWebp> {
+  const before = await explained(() => images.info(new Blob([bytes]).stream()));
+  if (!("width" in before)) throw refuse(UNREADABLE);
+  if (Math.max(before.width, before.height) > LIMITS.side || before.width * before.height > LIMITS.area) throw refuse(TOO_LARGE);
+  const after = cleanWebp(await toWebp(images, bytes, { width: MAX_WIDTH }));
   if (!after || !fits(after, before)) {
     throw refuse(`What came back from the conversion is not a still WebP of at most ${MAX_WIDTH} pixels wide, so nothing was stored.`);
   }
   return after;
+}
+
+/** A copy small enough for Claude to look at. It is not stored. */
+async function smallerCopy(images: PictureTools["images"], { bytes, width, height }: StillWebp): Promise<Uint8Array<ArrayBuffer>> {
+  for (const area of VIEW_AREAS) {
+    const copy = await toWebp(images, bytes, { width: Math.min(width, Math.round(Math.sqrt((area * width) / height))), quality: 75 });
+    if (copy.length <= VIEW_BYTES) return copy;
+  }
+  throw refuse("The picture is too large to view, even as a smaller copy.");
 }
 
 export function createPictures({ db, bucket, images }: PictureTools) {
@@ -137,6 +159,30 @@ export function createPictures({ db, bucket, images }: PictureTools) {
         throw error;
       }
       return { address, width, height };
+    },
+
+    /** Every stored picture, newest first. */
+    async list(): Promise<ListedPicture[]> {
+      const { results } = await db
+        .prepare(
+          `SELECT address, width, height, file_name AS fileName, created_at AS storedAt
+             FROM pictures ORDER BY created_at DESC, rowid DESC`,
+        )
+        .all<ListedPicture>();
+      return results;
+    },
+
+    /** The WebP file of a stored picture for Claude to look at, or a smaller copy when the file is too large for an answer. */
+    async view(address: string): Promise<{ bytes: Uint8Array<ArrayBuffer>; isSmaller: boolean }> {
+      const size = await db
+        .prepare("SELECT width, height FROM pictures WHERE address = ?1")
+        .bind(address)
+        .first<{ width: number; height: number }>();
+      const picture = size && (await bucket.get(keyOf(address)));
+      if (!picture) throw refuse(`There is no stored picture at "${address}". See list_pictures.`);
+      const bytes = new Uint8Array(await picture.arrayBuffer());
+      if (bytes.length <= VIEW_BYTES) return { bytes, isSmaller: false };
+      return { bytes: await smallerCopy(images, { bytes, ...size }), isSmaller: true };
     },
 
     /** Answers a request for a path that `isPicturePath` accepts. */
