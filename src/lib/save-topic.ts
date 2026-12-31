@@ -1,6 +1,8 @@
-/** Adds, changes and orders topics: their texts in both languages, and the tags that a post needs to be in them. */
+/** Adds, changes, orders, deletes and brings back topics: their texts in both languages, and the tags that a post needs to be in them. */
 import { type Locale, LOCALES } from "~/i18n";
 import { slugProblems } from "./content-checks.ts";
+import { type Deleted, listDeletedStatement, takeOffListStatements } from "./deleted-content.ts";
+import { missingTagProblems, refuseMissingTags, tagsExistStatement } from "./known-tags.ts";
 import { saveKeepingCopy } from "./previous-copy.ts";
 import { SaveRefused } from "./save-post.ts";
 
@@ -36,15 +38,13 @@ export async function findTopic(db: D1Database, slug: string): Promise<TopicStat
   return { slug, revision: row.revision, ...(JSON.parse(row.body) as TopicFields) };
 }
 
+const tagsOf = ({ matchAll, matchAny }: Pick<TopicFields, "matchAll" | "matchAny">) => [...matchAll, ...matchAny];
+
 async function checkTopic(db: D1Database, after: TopicFields): Promise<void> {
-  const tags = [...after.matchAll, ...after.matchAny];
-  const { results } = await db
-    .prepare("SELECT slug FROM tags WHERE slug IN (SELECT value FROM json_each(?1))")
-    .bind(JSON.stringify(tags))
-    .all<{ slug: string }>();
+  const tags = tagsOf(after);
   const problems = [
     ...LOCALES.flatMap((locale) => TEXTS.filter((key) => after[locale][key] === "").map((key) => `${locale}.${key} is empty`)),
-    ...tags.filter((tag) => !results.some(({ slug }) => slug === tag)).map((tag) => `tag "${tag}" does not exist`),
+    ...(await missingTagProblems(db, tags)),
   ];
   if (tags.length === 0) problems.push("a topic needs at least one tag, or every post is in it");
   if (new Set(tags).size !== tags.length) problems.push("the same tag is there twice");
@@ -69,11 +69,14 @@ export async function planTopic(db: D1Database, before: TopicState, change: Topi
   return after;
 }
 
+const copied = ({ slug, revision }: Pick<TopicState, "slug" | "revision">) =>
+  ({ kind: "topic", subject: slug, body: `${TOPIC_JSON} WHERE t.slug = ? AND t.revision = ?`, params: [slug, revision] }) as const;
+
 /** Saves a topic, or stops when it was changed since `topic` was read. `alongside` is saved with it, or not at all. */
 export const saveTopic = (db: D1Database, topic: TopicState, alongside: D1PreparedStatement[] = []) =>
   saveKeepingCopy(
     db,
-    { kind: "topic", subject: topic.slug, body: `${TOPIC_JSON} WHERE t.slug = ? AND t.revision = ?`, params: [topic.slug, topic.revision] },
+    copied(topic),
     [
       db
         .prepare("UPDATE topics SET match_all = ?2, match_any = ?3, revision = revision + 1 WHERE slug = ?1")
@@ -83,19 +86,52 @@ export const saveTopic = (db: D1Database, topic: TopicState, alongside: D1Prepar
           .prepare("UPDATE topic_texts SET title = ?3, description = ?4, intro = ?5 WHERE topic_slug = ?1 AND locale = ?2")
           .bind(topic.slug, locale, topic[locale].title, topic[locale].description, topic[locale].intro),
       ),
+      tagsExistStatement(db, tagsOf(topic)),
       ...alongside,
     ],
-  );
+  ).catch(async (error: unknown) => {
+    await refuseMissingTags(db, tagsOf(topic));
+    throw error;
+  });
+
+/**
+ * Deletes a topic, and returns its last previous copy.
+ *
+ * Stops when it was changed since `topic` was read. `alongside` is saved with it, or not at all.
+ */
+export async function deleteTopic(
+  db: D1Database,
+  topic: Pick<TopicState, "slug" | "revision">,
+  alongside: D1PreparedStatement[] = [],
+): Promise<number> {
+  const { slug, revision } = topic;
+  const [listed] = await saveKeepingCopy(db, copied(topic), [
+    listDeletedStatement(db, { kind: "topic", subject: slug, address: slug, revision, wasPublished: true }),
+    db.prepare("DELETE FROM topic_texts WHERE topic_slug = ?1").bind(slug),
+    db.prepare("DELETE FROM topics WHERE slug = ?1").bind(slug),
+    ...alongside,
+  ]);
+  return (listed!.results as { copy: number }[])[0]!.copy;
+}
 
 export type NewTopic = TopicFields & { slug: string };
 
-const taken = (slug: string) => new SaveRefused("address taken", `There is already a topic ${slug}. See list_topics.`);
+/** Refuses an address that a topic has, and names that topic. */
+async function checkFree(db: D1Database, slug: string): Promise<void> {
+  const { results } = await db
+    .prepare("SELECT title FROM topic_texts WHERE topic_slug = ?1 ORDER BY locale DESC")
+    .bind(slug)
+    .all<{ title: string }>();
+  if (results.length === 0) return;
+  const titles = results.map(({ title }) => `“${title}”`).join(", ");
+  throw new SaveRefused("address taken", `There is already a topic ${slug} (${titles}). See list_topics.`);
+}
 
 /** Checks a new topic and trims its texts. Writes nothing. */
 export async function planNewTopic(db: D1Database, { slug, matchAll, matchAny, ...texts }: NewTopic): Promise<NewTopic> {
   const problems = slugProblems(slug);
   if (problems.length > 0) throw new SaveRefused("invalid", problems.join(", "));
-  if (await db.prepare("SELECT 1 AS found FROM topics WHERE slug = ?1").bind(slug).first()) throw taken(slug);
+  await checkFree(db, slug);
   const text = ({ title, description, intro }: TopicText) => ({
     title: title.trim(), description: description.trim(), intro: intro.trim(),
   });
@@ -104,14 +140,27 @@ export async function planNewTopic(db: D1Database, { slug, matchAll, matchAny, .
   return topic;
 }
 
-/** Adds a topic after the others. `alongside` is saved with it, or not at all. */
+/** Checks if a deleted topic can come back, and returns it as it would be. Writes nothing. */
+export async function planTopicBack(db: D1Database, { address, body }: Deleted): Promise<NewTopic> {
+  const topic: NewTopic = { slug: address, ...(JSON.parse(body) as TopicFields) };
+  await checkFree(db, address);
+  await checkTopic(db, topic);
+  return topic;
+}
+
+/**
+ * Adds a topic after the others. Its revision is higher than that of any deleted topic at its address,
+ * so that no old proposal fits it. `alongside` is saved with it, or not at all.
+ */
 export async function addTopic(db: D1Database, topic: NewTopic, alongside: D1PreparedStatement[] = []): Promise<void> {
   await db
     .batch([
       db
         .prepare(
-          `INSERT INTO topics (slug, position, match_all, match_any)
-           SELECT ?1, coalesce(max(position), -1) + 1, ?2, ?3 FROM topics`,
+          `INSERT INTO topics (slug, position, match_all, match_any, revision)
+           SELECT ?1, coalesce(max(position), -1) + 1, ?2, ?3,
+                  (SELECT coalesce(max(revision), 0) + 1 FROM deleted_content WHERE kind = 'topic' AND address = ?1)
+             FROM topics`,
         )
         .bind(topic.slug, JSON.stringify(topic.matchAll), JSON.stringify(topic.matchAny)),
       ...LOCALES.map((locale) =>
@@ -119,12 +168,19 @@ export async function addTopic(db: D1Database, topic: NewTopic, alongside: D1Pre
           .prepare("INSERT INTO topic_texts (topic_slug, locale, title, description, intro) VALUES (?1, ?2, ?3, ?4, ?5)")
           .bind(topic.slug, locale, topic[locale].title, topic[locale].description, topic[locale].intro),
       ),
+      tagsExistStatement(db, tagsOf(topic)),
       ...alongside,
     ])
-    .catch((error: unknown) => {
-      if (error instanceof Error && error.message.includes("topics.slug")) throw taken(topic.slug);
+    .catch(async (error: unknown) => {
+      await checkFree(db, topic.slug);
+      await refuseMissingTags(db, tagsOf(topic));
       throw error;
     });
+}
+
+/** Restores a deleted topic after the others. `alongside` is saved with it, or not at all. */
+export async function bringBackTopic(db: D1Database, deleted: Deleted, alongside: D1PreparedStatement[] = []): Promise<void> {
+  await addTopic(db, await planTopicBack(db, deleted), [...takeOffListStatements(db, deleted), ...alongside]);
 }
 
 /** Where the previous copies of the order are kept. No topic can have this slug. */

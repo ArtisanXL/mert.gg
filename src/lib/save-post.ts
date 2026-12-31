@@ -11,6 +11,7 @@ import { countWords, fieldProblems, linkProblems, slugProblems } from "./content
 import {
   addressIsFreeStatement, type Deleted, deletedPostSeenAt, listDeletedPostStatement, takeOffListStatements,
 } from "./deleted-content.ts";
+import { refuseMissingTags, tagsExistStatement } from "./known-tags.ts";
 import type { OgRenderInput } from "./share-image-drawing.ts";
 import { shareImageKey, TAGS_ON_IMAGE } from "./share-image.ts";
 
@@ -159,12 +160,14 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
     if (problems.length > 0) throw new SaveRefused("invalid", problems.join(", "));
   }
 
+  /** Gives a post those of its tags that are there, and returns them. */
   const tagStatement = (locale: Locale, { slug, tags }: PostFields) =>
     db
       .prepare(
         `INSERT INTO post_tags (post_id, tag_id, position)
-         SELECT p.id, t.id, tag.key FROM json_each(?3) tag JOIN tags t ON t.slug = tag.value
-           JOIN posts p ON p.locale = ?1 AND p.slug = ?2`,
+         SELECT p.id, t.id, row_number() OVER (ORDER BY tag.key) - 1 FROM json_each(?3) tag JOIN tags t ON t.slug = tag.value
+           JOIN posts p ON p.locale = ?1 AND p.slug = ?2
+         RETURNING (SELECT slug FROM tags WHERE id = tag_id) AS slug`,
       )
       .bind(locale, slug, JSON.stringify(tags));
 
@@ -305,9 +308,10 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
     return {
       locale,
       slug: post.slug,
+      tags: post.tags,
       translationKey: post.translationKey,
       insert: insertStatement(locale, post, html),
-      after: [tagStatement(locale, post), oneCounterpartStatement(locale, post), addressIsFreeStatement(db, locale, post.slug)],
+      after: [tagStatement(locale, post), tagsExistStatement(db, post.tags), oneCounterpartStatement(locale, post), addressIsFreeStatement(db, locale, post.slug)],
     };
   }
 
@@ -328,7 +332,10 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
         ...linkStatements(counterpart, prepared[0]?.translationKey ?? null),
       ])
       .catch(async (error) => {
-        for (const { locale, slug } of prepared) await checkAddress(locale, slug);
+        for (const { locale, slug, tags } of prepared) {
+          await checkAddress(locale, slug);
+          await refuseMissingTags(db, tags);
+        }
         throw refusal(error, { changed: "The counterpart", taken: await takenAddress(prepared) });
       });
     return prepared.map(({ locale, slug }, i) => ({
@@ -430,6 +437,7 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
             ),
           db.prepare("DELETE FROM post_tags WHERE post_id = ?1").bind(id),
           tagStatement(locale, post),
+          tagsExistStatement(db, post.tags),
           oneCounterpartStatement(locale, post),
           addressIsFreeStatement(db, locale, post.slug),
           ...linkStatements(counterpart, post.translationKey),
@@ -437,6 +445,7 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
         ])
         .catch(async (error) => {
           if (post.slug !== before.slug) await checkAddress(locale, post.slug);
+          await refuseMissingTags(db, post.tags);
           throw refusal(error, {
             changed: counterpart ? `${address} or its counterpart` : address,
             taken: `${locale}/${post.slug}`,
@@ -491,9 +500,9 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
     /**
      * Restores a deleted post as a draft, with its id and dates and a higher revision than it had.
      *
-     * `unlinked` says that its counterpart is not linked to it any more.
+     * `unlinked` says that its counterpart is not linked to it any more, and `tagsLeftOut` names its tags that are gone.
      */
-    async bringBack(deleted: Deleted, newSlug?: string): Promise<{ post: SavedPost; unlinked: boolean }> {
+    async bringBack(deleted: Deleted, newSlug?: string): Promise<{ post: SavedPost; unlinked: boolean; tagsLeftOut: string[] }> {
       const post = JSON.parse(deleted.body) as PostState;
       const { locale } = post;
       const slug = newSlug ?? post.slug;
@@ -509,7 +518,7 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
       const html = await render(post.markdown);
 
       const results = await db
-        .batch([
+        .batch<{ slug?: string }>([
           ...takeOffListStatements(db, deleted),
           insertStatement(locale, { ...post, slug }, html, { ...post, ...ref }),
           tagStatement(locale, { ...post, slug }),
@@ -533,6 +542,7 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
           shareImage: "not needed", pageCache: "not needed",
         },
         unlinked: results[4]!.results.length > 0,
+        tagsLeftOut: post.tags.filter((tag) => !results[3]!.results.some(({ slug }) => slug === tag)),
       };
     },
 

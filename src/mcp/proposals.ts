@@ -10,13 +10,13 @@ import {
   POST_JSON, type PostChange, type PostRef, type PostSaver, type PostState, SaveRefused, type SavedPost, type Status,
 } from "~/lib/save-post";
 import { changeText, findPage, type PageChange, type PageSlug, type PageState, type PageTexts, planPage, savePage } from "~/lib/save-page";
-import { findTag, planTag, renameTag, type TagState } from "~/lib/save-tag";
+import { findTag, findTagById, planTag, renameTag, type TagState } from "~/lib/save-tag";
 import {
   addTopic, findTopic, type NewTopic, ORDER_SUBJECT, planNewTopic, planOrder, planTopic, saveOrder, saveTopic,
   type TopicChange, type TopicFields, topicOrder, type TopicState,
 } from "~/lib/save-topic";
-import { isInTopic } from "~/lib/topics";
-import { type AppliedDeletion, createDeleting, type Deletion } from "./deleting.ts";
+import { publishedIn } from "./content.ts";
+import { type AppliedDeletion, createDeleting, type Deletion, type DeletionTarget, type TopicReturn } from "./deleting.ts";
 import { addressOf, findPost, type PostAddress, toPostChange, type WantedChange } from "./post-changes.ts";
 
 const LASTS_MINUTES = 60;
@@ -33,6 +33,7 @@ type Stored =
   | { kind: "new topic"; topic: NewTopic }
   | { kind: "topic order"; before: string[]; after: string[] }
   | Deletion
+  | TopicReturn
   /** The posts that are still to be done. */
   | { kind: "refresh"; posts: number[] };
 
@@ -75,6 +76,12 @@ const changedFields = (before: Record<string, unknown>, after: Record<string, un
 
 const textDifference = (before: string, after: string) =>
   createTwoFilesPatch("", "", `${before}\n`, `${after}\n`, "", "", { context: 2, headerOptions: OMIT_HEADERS });
+
+const deletedSince = (kind: CopyKind) =>
+  new SaveRefused(
+    "missing",
+    `The ${kind} of this copy is deleted. Bring it back first with bring_back: list_previous_copies with "deleted" names the copy for that.`,
+  );
 
 export function createProposals(db: D1Database, loadSaver: () => Promise<PostSaver>, now = () => new Date()) {
   const deleting = createDeleting(db, loadSaver);
@@ -175,20 +182,6 @@ export function createProposals(db: D1Database, loadSaver: () => Promise<PostSav
     return { ...(await store({ kind: "page", page: after })), page: before.slug, difference };
   }
 
-  /** The published posts in each of the given topics. */
-  async function publishedIn<T extends Pick<TopicFields, "matchAll" | "matchAny">[]>(...topics: T) {
-    const { results } = await db
-      .prepare(
-        `SELECT p.locale || '/' || p.slug AS address,
-                (SELECT json_group_array(json_object('slug', t.slug)) FROM post_tags pt JOIN tags t ON t.id = pt.tag_id WHERE pt.post_id = p.id) AS tags
-           FROM posts p WHERE p.status = 'published' ORDER BY address`,
-      )
-      .all<{ address: string; tags: string }>();
-    return topics.map((topic) =>
-      results.filter(({ tags }) => isInTopic({ tags: JSON.parse(tags) }, topic)).map(({ address }) => address),
-    ) as { [K in keyof T]: string[] };
-  }
-
   async function proposeOrder(after: string[]) {
     const before = await topicOrder(db);
     planOrder(before, after);
@@ -197,7 +190,7 @@ export function createProposals(db: D1Database, loadSaver: () => Promise<PostSav
 
   async function proposeTopic(before: TopicState, change: TopicChange) {
     const after = await planTopic(db, before, change);
-    const [was, willBe] = await publishedIn(before, after);
+    const [was, willBe] = await publishedIn(db, before, after);
     const difference: Record<string, unknown> = {};
     for (const field of ["matchAll", "matchAny"] as const) {
       if (!same(before[field], after[field])) difference[field] = { from: before[field], to: after[field] };
@@ -296,20 +289,27 @@ export function createProposals(db: D1Database, loadSaver: () => Promise<PostSav
 
     async newTopic(wanted: NewTopic) {
       const topic = await planNewTopic(db, wanted);
-      const [posts] = await publishedIn(topic);
+      const [posts] = await publishedIn(db, topic);
       return {
         ...(await store({ kind: "new topic", topic })),
         newTopic: topic,
         publishedPosts: posts,
-        note: "It goes after the other topics. A topic can be changed later, but not removed.",
+        note: "It goes after the other topics. It can be changed or deleted later.",
       };
     },
 
     topicOrder: proposeOrder,
 
-    async deletion(address: PostAddress) {
-      const { deletion, shown } = await deleting.plan(address);
+    async deletion(target: DeletionTarget) {
+      const { deletion, shown } = await deleting.plan(target);
       return { ...(await store(deletion)), ...shown };
+    },
+
+    /** A draft or tag comes back at once. A topic needs a proposal, because readers see it. */
+    async bringBack(copy: number, newSlug?: string) {
+      const answer = await deleting.bringBack(copy, newSlug);
+      if (answer.kind !== "topic") return answer;
+      return { kind: answer.kind, ...(await store(answer.change)), ...answer.shown };
     },
 
     /** Makes the HTML and share images of every post again, after a change to how the site makes them. */
@@ -329,20 +329,26 @@ export function createProposals(db: D1Database, loadSaver: () => Promise<PostSav
     async returnTo(copyId: number, { typo }: { typo: boolean }) {
       const copy = await db.prepare("SELECT * FROM previous_copies WHERE id = ?1").bind(copyId).first<Copy>();
       if (copy?.kind === "tag") {
-        const { slug, tr, en } = JSON.parse(copy.body) as TagState;
-        return proposeTag(await findTag(db, slug), { tr, en });
+        const { tr, en } = JSON.parse(copy.body) as TagState;
+        const tag = await findTagById(db, Number(copy.subject));
+        if (!tag) throw deletedSince("tag");
+        return proposeTag(tag, { tr, en });
       }
       if (copy?.kind === "page") return proposePage(await findPage(db, copy.subject as PageSlug), JSON.parse(copy.body) as PageTexts);
       if (copy?.kind === "topic" && copy.subject === ORDER_SUBJECT) {
         const { order } = JSON.parse(copy.body) as { order: string[] };
-        const added = (await topicOrder(db)).filter((slug) => !order.includes(slug));
-        return proposeOrder([...order, ...added]);
+        const topics = await topicOrder(db);
+        const added = topics.filter((slug) => !order.includes(slug));
+        return proposeOrder([...order.filter((slug) => topics.includes(slug)), ...added]);
       }
-      if (copy?.kind === "topic") return proposeTopic(await findTopic(db, copy.subject), JSON.parse(copy.body) as TopicFields);
+      if (copy?.kind === "topic") {
+        if (!(await topicOrder(db)).includes(copy.subject)) throw deletedSince("topic");
+        return proposeTopic(await findTopic(db, copy.subject), JSON.parse(copy.body) as TopicFields);
+      }
       if (!copy) throw new SaveRefused("missing", `There is no previous copy ${copyId}. See list_previous_copies.`);
       const id = Number(copy.subject);
       const revision = await db.prepare("SELECT revision FROM posts WHERE id = ?1").bind(id).first<number>("revision");
-      if (revision === null) throw new SaveRefused("missing", "The post of this copy is deleted. Bring it back first with bring_back: list_previous_copies with \"deleted\" names the copy for that.");
+      if (revision === null) throw deletedSince("post");
       const body = JSON.parse(copy.body) as PostState;
       const change: PostChange = Object.fromEntries(RETURNED_FIELDS.map((field) => [field, body[field]]));
       return proposePost({ kind: "post", post: { id, revision }, change, revised: !typo });
@@ -379,7 +385,12 @@ export function createProposals(db: D1Database, loadSaver: () => Promise<PostSav
       const saver = await loadSaver();
       if (change.kind === "refresh") return refresh(id, change.posts, saver);
       const alongside = [db.prepare("UPDATE proposals SET applied_at = ?2 WHERE id = ?1").bind(id, now().toISOString())];
-      if (change.kind === "delete post") return deleting.apply(change, alongside);
+      if (change.kind === "delete post" || change.kind === "delete tag" || change.kind === "delete topic") {
+        return deleting.apply(change, alongside);
+      }
+      if (change.kind === "bring back topic") {
+        return { kind: "topic", topic: await deleting.applyTopicReturn(change, alongside), pageCache: await saver.clearPages() };
+      }
       if (change.kind === "tag") {
         await renameTag(db, change.tag, alongside);
         return { kind: "tag", tag: change.tag.slug, ...(await saver.tagRenamed(change.tag.id)) };

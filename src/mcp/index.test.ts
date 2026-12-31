@@ -558,7 +558,7 @@ describe("changing what readers see", () => {
   });
 });
 
-describe("deleting a draft", () => {
+describe("deleting and bringing back", () => {
   beforeEach(async () => {
     services = await sampleServices();
   });
@@ -607,7 +607,48 @@ describe("deleting a draft", () => {
   });
 
   it("tells Claude that deleting needs the owner's yes and bringing back a draft doesn't", () => {
-    expect(client.getInstructions()).toMatch(/Deleting a draft needs the owner's yes.*bring_back.*without asking first/);
+    expect(client.getInstructions()).toMatch(/Deleting a draft, a topic or a tag needs the owner's yes.*draft or tag.*bring_back.*without asking first.*topic/);
+  });
+
+  it("takes exactly one of a draft, a topic and a tag", async () => {
+    const both = await use("propose_delete", { topic: "sample-topic", tag: "edge" });
+    expect(both).toMatchObject({ isError: true, value: expect.stringContaining("Give one of") });
+    expect((await use("propose_delete", { tag: "edge" })).value).toContain("en/sample-post, tr/ornek-yazi, the topic sample-topic");
+  });
+
+  it("deletes a topic after the yes, and brings it back after another", async () => {
+    const before = (await use("list_topics")).value;
+    const { value } = await use("propose_delete", { topic: "sample-topic" });
+    expect(value).toMatchObject({ deletes: { topic: "sample-topic" }, publishedPosts: ["en/sample-post", "tr/ornek-yazi"] });
+    const { copy } = (await apply(value.proposal)).value;
+    expect((await use("list_topics")).value).toEqual([]);
+    const { value: back } = await use("bring_back", { copy });
+    expect(back).toMatchObject({ bringsBack: { topic: "sample-topic" }, proposal: expect.any(String) });
+    expect((await use("list_topics")).value).toEqual([]);
+    await apply(back.proposal);
+    expect((await use("list_topics")).value).toEqual(before);
+  });
+
+  it("deletes a tag after the yes, and brings it back at once", async () => {
+    await use("add_tag", { slug: "new", tr: "Yeni", en: "New" });
+    const { copy } = (await apply((await use("propose_delete", { tag: "new" })).value.proposal)).value;
+    expect(await slugs("list_tags")).not.toContain("new");
+    expect((await use("bring_back", { copy })).value).toEqual({ tag: { slug: "new", tr: "Yeni", en: "New" } });
+    expect(await slugs("list_tags")).toContain("new");
+  });
+
+  it("names the tags that a draft comes back without", async () => {
+    await use("add_tag", { slug: "new", tr: "Yeni", en: "New" });
+    await use("edit_draft", { ...draft, revision: 1, changes: { tags: ["new", "edge"] } });
+    const { copy } = (await apply((await propose(draft)).value.proposal)).value;
+    await apply((await use("propose_delete", { tag: "new" })).value.proposal);
+    expect((await use("bring_back", { copy })).value).toMatchObject({ posts: [draft], tagsLeftOut: ["new"] });
+    expect((await use("get_post", draft)).value.tags).toEqual(["edge"]);
+  });
+
+  it("doesn't say anywhere that a topic can't be removed", async () => {
+    const { tools } = await client.listTools();
+    expect(tools.filter(({ description }) => /can't be removed|not removed/.test(description!))).toEqual([]);
   });
 });
 

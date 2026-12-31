@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Locale } from "~/i18n";
 import { createPostSaver, type PostSaver, type SavedPost } from "~/lib/save-post";
+import { addTag } from "~/lib/save-tag";
 import { createStore } from "~/lib/store";
 import { sampleDatabase } from "~/lib/test-database";
 import { getPost } from "./content.ts";
@@ -474,7 +475,7 @@ describe("a refresh", () => {
 describe("deleting and bringing back a draft", () => {
   const draftOf = async (slug: string, { locale = "en" as Locale, translationKey = null as string | null } = {}) =>
     (await saver.createDrafts([{ locale, draft: { slug, title: `About ${slug}`, description: "D", markdown: "M", tags: ["laravel", "edge"], translationKey } }]))[0]!;
-  const propose = (slug: string, locale: Locale = "en") => proposals.deletion({ locale, slug });
+  const propose = (slug: string, locale: Locale = "en") => proposals.deletion({ post: { locale, slug } });
   const deleted = async (slug: string, locale: Locale = "en") => {
     const applied = await proposals.apply((await propose(slug, locale)).proposal);
     if (applied.kind !== "deleted post") throw new Error("Not a deletion");
@@ -658,5 +659,240 @@ describe("deleting and bringing back a draft", () => {
     const results = await Promise.allSettled([deleting.bringBack(copy), deleting.bringBack(copy)]);
     expect(results.map(({ status }) => status).sort()).toEqual(["fulfilled", "rejected"]);
     expect(await row("mine")).toMatchObject({ revision: 2 });
+  });
+});
+
+describe("deleting and bringing back a tag", () => {
+  const tag = (slug: string) => db.prepare("SELECT * FROM tags WHERE slug = ?").bind(slug).first<{ id: number; revision: number; label_tr: string }>();
+  const add = (slug: string, tr = "Yeni", en = "New") => addTag(db, { slug, tr, en });
+  const propose = (slug: string) => proposals.deletion({ tag: slug });
+  const deleted = async (slug: string) => {
+    const applied = await proposals.apply((await propose(slug)).proposal);
+    if (applied.kind !== "deleted tag") throw new Error("Not a deletion");
+    return applied.copy;
+  };
+  const topicWith = (match: { matchAll?: string[]; matchAny?: string[] }) => proposals.topic("sample-topic", match);
+  const draftWith = async (tags: string[], slug = "mine") =>
+    (await saver.createDrafts([{ locale: "en", draft: { slug, title: "T", description: "D", markdown: "M", tags } }]))[0]!;
+
+  it("changes nothing until it is applied, and then comes back at once with its id and a higher revision", async () => {
+    await add("new");
+    const { id } = (await tag("new"))!;
+    const before = await everything();
+    const proposal = await propose("new");
+    expect(proposal).toMatchObject({ deletes: { tag: "new", tr: "Yeni", en: "New" } });
+    expect(await everything()).toBe(before);
+    expect(await proposals.apply(proposal.proposal)).toEqual({ kind: "deleted tag", tag: "new", copy: expect.any(Number) });
+    expect(await tag("new")).toBeNull();
+    const [listed] = await deleting.list();
+    expect(listed).toMatchObject({ kind: "tag", address: "new", title: { tr: "Yeni", en: "New" } });
+    expect(await proposals.bringBack(listed!.copy)).toEqual({ kind: "tag", tag: { slug: "new", tr: "Yeni", en: "New" } });
+    expect(await tag("new")).toMatchObject({ id, revision: 2, label_tr: "Yeni" });
+    expect(await deleting.list()).toEqual([]);
+    await expect(proposals.bringBack(listed!.copy)).rejects.toThrow("Nothing deleted has the copy");
+  });
+
+  it("is refused while a post, a draft or a topic uses it, and names them", async () => {
+    await draftWith(["performans"]);
+    await expect(propose("edge")).rejects.toThrow("en/sample-post, tr/ornek-yazi, the topic sample-topic");
+    await expect(propose("performans")).rejects.toThrow("en/mine (draft), tr/ornek-yazi, the topic sample-topic");
+    await expect(propose("nope")).rejects.toThrow("no tag nope");
+  });
+
+  it("stays when a draft or a topic began to use it after the proposal", async () => {
+    await add("new");
+    const first = await propose("new");
+    const draft = await draftWith(["new"]);
+    await expect(proposals.apply(first.proposal)).rejects.toThrow("en/mine (draft)");
+    await saver.change(draft, { tags: [] }, { revised: false });
+    const second = await propose("new");
+    await proposals.apply((await topicWith({ matchAny: ["new"] })).proposal);
+    await expect(proposals.apply(second.proposal)).rejects.toThrow("the topic sample-topic");
+    expect(await tag("new")).toMatchObject({ revision: 1 });
+    expect(await deleting.list()).toEqual([]);
+  });
+
+  it("is refused when it was renamed since, and a proposal from before it was deleted no longer fits", async () => {
+    await add("new");
+    const deletion = await propose("new");
+    const rename = await proposals.tag("new", { tr: "Eski" });
+    await proposals.apply((await proposals.tag("new", { tr: "Başka" })).proposal);
+    await expect(proposals.apply(deletion.proposal)).rejects.toThrow("changed in the meantime");
+    await proposals.bringBack(await deleted("new"));
+    for (const { proposal } of [deletion, rename]) await expect(proposals.apply(proposal)).rejects.toThrow("changed in the meantime");
+    expect(await tag("new")).toMatchObject({ label_tr: "Başka", revision: 3 });
+  });
+
+  it("does not come back to a taken address, and says what is there", async () => {
+    await add("new");
+    const copy = await deleted("new");
+    await add("new", "Başka", "Other");
+    await expect(proposals.bringBack(copy)).rejects.toThrow(/tag new.*Başka.*Other/);
+    await expect(proposals.bringBack(copy, "elsewhere")).rejects.toThrow("Only a draft");
+    await deleted("new");
+    await proposals.bringBack(copy);
+    expect(await tag("new")).toMatchObject({ label_tr: "Yeni" });
+  });
+
+  it("returns to a previous copy by its id, not by its address", async () => {
+    await add("new");
+    await proposals.apply((await proposals.tag("new", { tr: "İkinci" })).proposal);
+    const [old] = await proposals.copiesOfTag("new");
+    const copy = await deleted("new");
+    await add("new", "Başka", "Other");
+    await expect(proposals.returnTo(old!.copy, typo)).rejects.toThrow(/tag.*deleted.*bring_back/);
+    await deleted("new");
+    await proposals.bringBack(copy);
+    expect((await proposals.returnTo(old!.copy, typo)).difference).toEqual({ tr: { from: "İkinci", to: "Yeni" } });
+  });
+
+  it("stops saving a post or topic that names it, also when it goes while the post is being saved", async () => {
+    await add("new");
+    await add("other");
+    const topic = await topicWith({ matchAny: ["new"] });
+    const second = { slug: "second", matchAll: ["new"], matchAny: [], ...Object.fromEntries(["tr", "en"].map((l) => [l, { title: "T", description: "D", intro: "I" }])) };
+    const newTopic = await proposals.newTopic(second as unknown as Parameters<typeof proposals.newTopic>[0]);
+    const draft = await draftWith([]);
+    const gone = { new: (await propose("new")).proposal, other: (await propose("other")).proposal };
+    const whileSaving = (proposal: string) => createPostSaver({
+      db, images: { put, delete: remove }, draw, clearPages,
+      render: async () => {
+        await proposals.apply(proposal);
+        return "";
+      },
+    });
+    await expect(whileSaving(gone.new).change(draft, { tags: ["edge", "new"] }, { revised: false })).rejects.toThrow('tag "new" does not exist');
+    await expect(
+      whileSaving(gone.other).createDrafts([{ locale: "en", draft: { slug: "late", title: "T", description: "D", markdown: "M", tags: ["other"] } }]),
+    ).rejects.toThrow('tag "other" does not exist');
+    for (const { proposal } of [topic, newTopic]) await expect(proposals.apply(proposal)).rejects.toThrow('tag "new" does not exist');
+    expect((await getPost(db, "en", "mine"))!).toMatchObject({ tags: [], revision: 1 });
+    expect(await row("late")).toBeNull();
+    expect(await db.prepare("SELECT count(*) AS n FROM topics").first("n")).toBe(1);
+  });
+
+  it("is left out of a draft that comes back without it, and named", async () => {
+    await add("new");
+    await draftWith(["new", "edge", "laravel"]);
+    const applied = await proposals.apply((await proposals.deletion({ post: { locale: "en", slug: "mine" } })).proposal);
+    if (applied.kind !== "deleted post") throw new Error("Not a deletion");
+    await deleted("new");
+    expect(await proposals.bringBack(applied.copy)).toMatchObject({ kind: "post", tagsLeftOut: ["new"] });
+    expect((await getPost(db, "en", "mine"))!.tags).toEqual(["edge", "laravel"]);
+    const { results } = await db.prepare("SELECT position FROM post_tags WHERE post_id = ? ORDER BY position").bind((await row("mine"))!.id).all();
+    expect(results.map((r) => r.position)).toEqual([0, 1]);
+  });
+});
+
+describe("deleting and bringing back a topic", () => {
+  const text = (title: string) => ({ title, description: "About it", intro: "Read on" });
+  const add = async (slug: string, title = "New") =>
+    proposals.apply((await proposals.newTopic({ slug, matchAll: ["laravel"], matchAny: [], tr: text(`${title} tr`), en: text(title) })).proposal);
+  const topic = (slug: string) => db.prepare("SELECT * FROM topics WHERE slug = ?").bind(slug).first<{ revision: number }>();
+  const order = async () => (await createStore(db).topics("en")).map(({ slug }) => slug);
+  const propose = (slug: string) => proposals.deletion({ topic: slug });
+  const deleted = async (slug: string) => {
+    const applied = await proposals.apply((await propose(slug)).proposal);
+    if (applied.kind !== "deleted topic") throw new Error("Not a deletion");
+    return applied.copy;
+  };
+  const broughtBack = async (copy: number) => {
+    const answer = await proposals.bringBack(copy);
+    if (answer.kind !== "topic") throw new Error("Not a topic");
+    return answer;
+  };
+  const back = async (copy: number) => proposals.apply((await broughtBack(copy)).proposal);
+
+  it("goes after the yes, and comes back at the end of the order after another one", async () => {
+    await add("second");
+    await add("third");
+    const before = await everything();
+    const proposal = await propose("second");
+    expect(proposal).toMatchObject({ deletes: { topic: "second", matchAll: ["laravel"], en: text("New") }, publishedPosts: ["en/sample-post"] });
+    expect(await everything()).toBe(before);
+    vi.clearAllMocks();
+    expect(await proposals.apply(proposal.proposal)).toEqual({ kind: "deleted topic", topic: "second", copy: expect.any(Number), pageCache: "done" });
+    expect(clearPages).toHaveBeenCalledOnce();
+    expect(await order()).toEqual(["sample-topic", "third"]);
+
+    const [listed] = await deleting.list();
+    expect(listed).toMatchObject({ kind: "topic", address: "second", title: { tr: "New tr", en: "New" } });
+    const gone = await everything();
+    const answer = await broughtBack(listed!.copy);
+    expect(answer).toMatchObject({ bringsBack: { topic: "second", en: text("New") }, publishedPosts: ["en/sample-post"] });
+    expect(await everything()).toBe(gone);
+    expect(await proposals.apply(answer.proposal)).toEqual({ kind: "topic", topic: "second", pageCache: "done" });
+    expect(await order()).toEqual(["sample-topic", "third", "second"]);
+    expect(await topic("second")).toMatchObject({ revision: 2 });
+    expect((await createStore(db).topics("en"))[2]).toMatchObject(text("New"));
+    expect(await deleting.list()).toEqual([]);
+    await expect(proposals.bringBack(listed!.copy)).rejects.toThrow("Nothing deleted has the copy");
+  });
+
+  it("is refused when it changed since", async () => {
+    const { proposal } = await propose("sample-topic");
+    await proposals.apply((await proposals.topic("sample-topic", { en: { title: "Better" } })).proposal);
+    await expect(proposals.apply(proposal)).rejects.toThrow("changed in the meantime");
+    expect(await order()).toEqual(["sample-topic"]);
+    await expect(propose("nope")).rejects.toThrow("no topic nope");
+  });
+
+  it("starts above every deleted topic at that address, so that no old proposal fits it", async () => {
+    await add("second", "First life");
+    await proposals.apply((await proposals.topic("second", { en: { title: "First life, better" } })).proposal);
+    const old = [await propose("second"), await proposals.topic("second", { en: { title: "X" } })];
+    const first = await deleted("second");
+    await add("second", "Second life");
+    expect(await topic("second")).toMatchObject({ revision: 3 });
+    for (const { proposal } of old) await expect(proposals.apply(proposal)).rejects.toThrow("changed in the meantime");
+    const second = await deleted("second");
+    expect((await deleting.list()).map(({ copy }) => copy)).toEqual([second, first]);
+    await back(first);
+    expect(await topic("second")).toMatchObject({ revision: 4 });
+    expect((await deleting.list()).map(({ copy }) => copy)).toEqual([second]);
+  });
+
+  it("does not come back to a taken address, and says what is there", async () => {
+    await add("second");
+    const copy = await deleted("second");
+    const proposal = await broughtBack(copy);
+    await add("second", "Other");
+    await expect(proposals.bringBack(copy)).rejects.toThrow(/topic second.*Other/);
+    await expect(proposals.apply(proposal.proposal)).rejects.toThrow(/topic second.*Other/);
+    await expect(proposals.bringBack(copy, "elsewhere")).rejects.toThrow("Only a draft");
+  });
+
+  it("comes back once, also with two proposals", async () => {
+    await add("second");
+    const copy = await deleted("second");
+    const twice = [await broughtBack(copy), await broughtBack(copy)];
+    await proposals.apply(twice[0]!.proposal);
+    await expect(proposals.apply(twice[1]!.proposal)).rejects.toThrow("Nothing deleted has the copy");
+    await deleted("second");
+    await expect(proposals.apply(twice[1]!.proposal)).rejects.toThrow("Nothing deleted has the copy");
+  });
+
+  it("needs its tags to come back", async () => {
+    await addTag(db, { slug: "new", tr: "Yeni", en: "New" });
+    await add("second");
+    await proposals.apply((await proposals.topic("second", { matchAny: ["new"] })).proposal);
+    const copy = await deleted("second");
+    const proposal = await broughtBack(copy);
+    await proposals.apply((await proposals.deletion({ tag: "new" })).proposal);
+    await expect(proposals.bringBack(copy)).rejects.toThrow('tag "new" does not exist');
+    await expect(proposals.apply(proposal.proposal)).rejects.toThrow('tag "new" does not exist');
+  });
+
+  it("is ignored by a return to an older order, and can't be returned to while it is deleted", async () => {
+    await add("second");
+    await add("third");
+    await proposals.apply((await proposals.topicOrder(["third", "second", "sample-topic"])).proposal);
+    const [copy] = await proposals.copiesOfOrder();
+    await proposals.apply((await proposals.topic("second", { en: { title: "X" } })).proposal);
+    const [old] = await proposals.copiesOfTopic("second");
+    await deleted("second");
+    await proposals.apply((await proposals.returnTo(copy!.copy, rewrite)).proposal);
+    expect(await order()).toEqual(["sample-topic", "third"]);
+    await expect(proposals.returnTo(old!.copy, rewrite)).rejects.toThrow(/topic.*deleted.*bring_back/);
   });
 });
