@@ -28,7 +28,7 @@ async function sampleServices(): Promise<McpServices> {
   const db = await sampleDatabase();
   return {
     db,
-    saver: createPostSaver({
+    loadSaver: async () => createPostSaver({
       db,
       images: { put: vi.fn() },
       render: async (markdown) => `<p>${markdown}</p>`,
@@ -81,6 +81,7 @@ describe("who gets in", () => {
       "another application": await signedIn({ audience: "other" }),
       "another team": await signedIn({ issuer: "https://other.cloudflareaccess.com" }),
       "another website": { ...(await signedIn()), Origin: "https://example.com" },
+      "a script in a preview, in an old browser": { ...(await signedIn()), Origin: "https://mcp.mert.gg" },
       "a script in a preview": { ...(await signedIn()), Origin: "https://mcp.mert.gg", "Sec-Fetch-Site": "same-origin" },
     };
     for (const [name, headers] of Object.entries(refused)) {
@@ -223,6 +224,17 @@ describe("writing drafts", () => {
     expect(await read("en", "cold-start")).toMatchObject({ title: "Warm start", markdown: "First words" });
   });
 
+  it("replaces parts of the text, each found exactly once", async () => {
+    await use("create_draft", { en: { ...en, markdown: "One two. Three two." } });
+    const edit = (changes: object) => use("edit_draft", { locale: "en", slug: "cold-start", revision: 1, changes });
+    expect((await edit({ replacements: [{ find: "two", replaceWith: "2" }] })).value).toContain("is there 2 times");
+    expect((await edit({ replacements: [{ find: "", replaceWith: "2" }] })).value).toContain("is there 0 times");
+    expect((await edit({ replacements: [], markdown: "X" })).value).toContain("not both");
+    const replacements = [{ find: "One two", replaceWith: "1 $& 2" }, { find: "Three", replaceWith: "3" }];
+    expect((await edit({ replacements })).value).toMatchObject({ posts: [{ revision: 2 }] });
+    expect((await read("en", "cold-start")).markdown).toBe("1 $& 2. 3 two.");
+  });
+
   it("moves a draft to a better address, and unlinks and links again", async () => {
     await use("create_draft", { tr, en });
     const edit = (slug: string, revision: number, changes: object) => use("edit_draft", { locale: "en", slug, revision, changes });
@@ -247,7 +259,7 @@ describe("writing drafts", () => {
 
   it("moves the revised date of a post that was published before, except for a typo", async () => {
     const id = (await services.db.prepare("SELECT id FROM posts WHERE slug = 'sample-post'").first<number>("id"))!;
-    await services.saver.change({ id, revision: 1 }, { status: "draft" }, { revised: false });
+    await (await services.loadSaver()).change({ id, revision: 1 }, { status: "draft" }, { revised: false });
     const edit = (revision: number, title: string, typo?: boolean) =>
       use("edit_draft", { locale: "en", slug: "sample-post", revision, changes: { title }, typo });
     await edit(2, "Typo", true);
@@ -285,9 +297,10 @@ describe("preview", () => {
     vi.mocked(services.site).mockClear();
     const headers = { "Cf-Access-Jwt-Assertion": await identity() };
     expect((await open("/preview/en/sample-draft/")).status).toBe(403);
-    expect((await open("/en/blog/sample-draft/", { headers })).status).toBe(404);
-    expect((await open("/preview/en/", { headers })).status).toBe(404);
-    expect((await open("/preview/de/sample-draft/", { headers })).status).toBe(404);
+    for (const path of ["/en/blog/sample-draft/", "/preview/en/", "/preview/de/sample-draft/", "/tr/blog/?a=b"]) {
+      const response = await open(path, { headers });
+      expect([response.status, response.headers.get("Location")]).toEqual([302, `https://mert.gg${path}`]);
+    }
     expect((await open("/preview/en/sample-draft/", { headers, method: "POST" })).status).toBe(404);
     expect(services.site).not.toHaveBeenCalled();
   });

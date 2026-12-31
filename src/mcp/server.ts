@@ -1,10 +1,11 @@
 /** The tools Claude sees. */
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { type PostSaver, SaveRefused, type SavedPost } from "~/lib/save-post";
+import { SaveRefused, type SavedPost } from "~/lib/save-post";
 import { addTag } from "~/lib/save-tag";
 import { getPage, getPost, listPages, listPosts, listTags, listTopics } from "./content.ts";
 import { createDraftTools } from "./drafts.ts";
+import type { McpServices } from "./index.ts";
 import { previewPath } from "./preview.ts";
 
 const INSTRUCTIONS = `The content of mert.gg, a personal blog in Turkish (tr) and English (en).
@@ -47,8 +48,8 @@ async function attempt(change: () => Promise<unknown>) {
   }
 }
 
-export function createServer({ db, saver, origin }: { db: D1Database; saver: PostSaver; origin: string }): McpServer {
-  const drafts = createDraftTools(db, saver);
+export function createServer({ db, loadSaver, origin }: Omit<McpServices, "site"> & { origin: string }): McpServer {
+  const drafts = createDraftTools(db, loadSaver);
   const summary = ({ locale, slug, status, revision }: SavedPost) => ({
     locale, slug, status, revision, preview: `${origin}${previewPath(locale, slug)}`,
   });
@@ -162,7 +163,11 @@ export function createServer({ db, saver, origin }: { db: D1Database; saver: Pos
           slug: slug.optional().describe("New address. Not possible once the post has been published"),
           title: fields.title.optional(),
           description: fields.description.optional(),
-          markdown: z.string().optional().describe("The whole new text"),
+          markdown: z.string().optional().describe("The whole new text. For small changes use replacements"),
+          replacements: z
+            .array(z.strictObject({ find: z.string(), replaceWith: z.string() }))
+            .optional()
+            .describe("Changes inside the text, applied in order. Each text to find has to be there exactly once"),
           tags,
           ...options,
           counterpart: z.string().nullable().optional().describe("Slug of the post in the other language to link to, or null to unlink"),
