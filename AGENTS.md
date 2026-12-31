@@ -49,7 +49,7 @@ The MCP server accepts a page only with the fields of `sample-content/`. A new f
 
 In the Worker, save posts only through `src/lib/save-post.ts`. It keeps the previous copy, refuses a save based on an old revision, and holds the rules for dates and addresses. Tags, pages and topics have `save-tag.ts`, `save-page.ts` and `save-topic.ts` next to it.
 
-Deleting a draft removes its rows and lists it in `deleted_content`, with the previous copy that brings it back (`src/lib/deleted-content.ts`, `src/mcp/deleting.ts`). An address that readers once saw stays reserved there for its post.
+Deleting a draft, topic or tag removes its rows and lists it in `deleted_content`, with the previous copy that brings it back (`src/lib/deleted-content.ts`, `src/mcp/deleting.ts`). An address that readers once saw stays reserved there for its post. Saving tags on a post or topic goes in a batch with `tagsExistStatement` (`src/lib/known-tags.ts`), because a tag can be deleted in between. Only bringing back a draft leaves out the tags that are gone, and names them.
 
 The site shows drafts to any request on the MCP hostname, so `src/mcp/index.ts` hands it one only after the sign-in check and marks the answer as not to be cached.
 
