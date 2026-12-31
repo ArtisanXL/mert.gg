@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Locale } from "~/i18n";
 import { createPostSaver, type NewDraft, type PostRef, type SavingTools } from "./save-post.ts";
 import { sampleDatabase } from "./test-database.ts";
 
@@ -27,7 +28,7 @@ beforeEach(async () => {
   } as unknown as SavingTools);
 });
 
-const createDraft = async (locale: "tr" | "en", draft: NewDraft) => (await saver.createDrafts({ [locale]: draft }))[0]!;
+const createDraft = async (locale: Locale, draft: NewDraft) => (await saver.createDrafts([{ locale, draft }]))[0]!;
 const row = (id: number) => db.prepare("SELECT * FROM posts WHERE id = ?").bind(id).first<Record<string, unknown>>();
 const count = (table: string) => db.prepare(`SELECT count(*) AS n FROM ${table}`).first<number>("n");
 const copies = async (id: number) =>
@@ -63,17 +64,6 @@ describe("a new draft", () => {
     await expect(createDraft("en", { ...text, slug: "sample-post" })).rejects.toMatchObject({ reason: "address taken" });
     expect((await createDraft("tr", { ...text, slug: "sample-post" })).slug).toBe("sample-post");
   });
-});
-
-it("saves two drafts together or not at all", async () => {
-  const saved = await saver.createDrafts({ tr: { ...text, translationKey: "k" }, en: { ...text, translationKey: "k" } });
-  expect(saved.map(({ locale, id }) => [locale, id > 0])).toEqual([["tr", true], ["en", true]]);
-  expect(saved[0]!.id).not.toBe(saved[1]!.id);
-  const before = await count("posts");
-  await expect(
-    saver.createDrafts({ tr: { ...text, slug: "fine" }, en: { ...text, slug: "sample-post" } }),
-  ).rejects.toThrow("There is already a post at tr/fine or en/sample-post.");
-  expect(await count("posts")).toBe(before);
 });
 
 describe("a change", () => {
@@ -129,6 +119,36 @@ describe("a change", () => {
     await expect(saver.change(post, {}, typo)).rejects.toThrow("changes nothing");
     await expect(saver.change({ id: 999, revision: 1 }, { title: "X" }, typo)).rejects.toMatchObject({ reason: "missing" });
     expect(await copies(post.id)).toEqual([]);
+  });
+});
+
+describe("linking a counterpart", () => {
+  const turkish = { ...text, slug: "yeni", translationKey: "pair" };
+
+  it("saves both sides together, and keeps a copy of the counterpart", async () => {
+    const english = await createDraft("en", text);
+    await saver.createDrafts([{ locale: "tr", draft: turkish }], { counterpart: english });
+    expect(await row(english.id)).toMatchObject({ translation_key: "pair", revision: 2 });
+    expect(await copies(english.id)).toMatchObject([{ translationKey: null }]);
+  });
+
+  it("writes nothing when the counterpart changed in the meantime", async () => {
+    const english = await createDraft("en", text);
+    const other = await createDraft("tr", { ...turkish, slug: "eski", translationKey: null });
+    await saver.change(english, { title: "Changed" }, typo);
+    const before = await count("posts");
+    await expect(saver.createDrafts([{ locale: "tr", draft: turkish }], { counterpart: english })).rejects.toMatchObject({ reason: "changed" });
+    await expect(saver.change(other, { translationKey: "pair" }, { revised: false, counterpart: english })).rejects.toMatchObject({ reason: "changed" });
+    expect(await count("posts")).toBe(before);
+    expect(await row(other.id)).toMatchObject({ translation_key: null, revision: 1 });
+  });
+
+  it("gives a post one counterpart, also when two are saved at the same time", async () => {
+    await createDraft("en", { ...text, translationKey: "pair" });
+    const results = await Promise.allSettled([createDraft("tr", turkish), createDraft("tr", { ...turkish, slug: "baska" })]);
+    expect(results.map(({ status }) => status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(results.find((result) => result.status === "rejected")).toMatchObject({ reason: { reason: "changed" } });
+    expect(await db.prepare("SELECT count(*) AS n FROM posts WHERE translation_key = 'pair' AND locale = 'tr'").first("n")).toBe(1);
   });
 });
 

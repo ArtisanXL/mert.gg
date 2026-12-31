@@ -1,10 +1,9 @@
 /** Everything on the MCP hostname. Loaded only when a request arrives there. */
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import type { JWTVerifyGetKey } from "jose";
-import { SITE } from "~/consts";
-import type { PostSaver } from "~/lib/save-post";
 import { type AccessSettings, isSignedIn } from "./access.ts";
-import { isPreview } from "./host.ts";
+import type { PostSaver } from "~/lib/save-post";
+import { previewedPath } from "./preview.ts";
 import { createServer } from "./server.ts";
 
 /** The build puts the values in place of these, see `astro.config.mjs`. */
@@ -13,56 +12,43 @@ const ACCESS: AccessSettings = {
   audience: process.env.ACCESS_AUDIENCE ?? "",
 };
 
-/**
- * The Worker's cache ignores the hostname, so nothing from here may be stored in
- * it. Astro's own cache headers would win over `Cache-Control`.
- */
+export interface McpServices {
+  db: D1Database;
+  saver: PostSaver;
+  /** The site. It shows drafts to a request on this hostname, so it only gets one after the sign-in check. */
+  site: (request: Request) => Promise<Response>;
+}
+
+/** The Worker's cache ignores the hostname, so nothing from here may be stored in it. The site's pages ask for the opposite. */
 function uncached(response: Response): Response {
   const copy = new Response(response.body, response);
-  for (const name of ["Cloudflare-CDN-Cache-Control", "CDN-Cache-Control", "Cache-Tag"]) copy.headers.delete(name);
   copy.headers.set("Cache-Control", "no-store");
+  copy.headers.set("Cloudflare-CDN-Cache-Control", "no-store");
+  copy.headers.delete("Cache-Tag");
   return copy;
 }
 
 const refuse = (status: number, text: string) => uncached(new Response(text, { status }));
 
-interface Options {
-  /** Renders a page of the site, for the previews. */
-  site: (request: Request) => Promise<Response>;
-  access?: AccessSettings;
-  keys?: JWTVerifyGetKey;
-  dev?: boolean;
-  /** Loaded on the first save, because it brings the renderers. */
-  loadSaver?: () => Promise<PostSaver>;
-}
-
 /**
- * MCP is at `/`. It refuses every call with an `Origin`, which browsers send and
- * MCP clients don't: a preview shows HTML from a draft on this same origin, and a
- * script in it must not reach the tools.
- *
- * The links on a preview lead to pages that are not here, so other addresses go
- * to the site.
+ * Browsers name the site a request comes from in `Sec-Fetch-Site`, and a page
+ * can't leave it out. The tools refuse those requests, because a script in a
+ * previewed draft would otherwise use them with the owner's sign-in.
  */
 export async function handleMcp(
   request: Request,
-  env: Pick<Env, "DB" | "SHARE_IMAGES">,
-  {
-    site,
-    access = ACCESS,
-    keys,
-    dev = import.meta.env.DEV,
-    loadSaver = async () => (await import("../lib/save-post-worker.ts")).postSaver(env),
-  }: Options,
+  { db, saver, site }: McpServices,
+  { access = ACCESS, keys, dev = import.meta.env.DEV }: { access?: AccessSettings; keys?: JWTVerifyGetKey; dev?: boolean } = {},
 ): Promise<Response> {
   if (!dev && !(await isSignedIn(request, access, keys))) return refuse(403, "Forbidden");
-  const { pathname, search, origin } = new URL(request.url);
-  if (pathname === "/") {
-    if (request.headers.has("Origin")) return refuse(403, "Forbidden");
-    const server = () => createServer({ db: env.DB, loadSaver, origin });
-    return uncached(await createMcpHandler(server).fetch(request));
+  const url = new URL(request.url);
+  const origin = request.headers.get("Origin");
+  if (origin !== null && origin !== url.origin) return refuse(403, "Forbidden");
+  const previewed = previewedPath(url.pathname);
+  if (previewed && ["GET", "HEAD"].includes(request.method)) {
+    return uncached(await site(new Request(new URL(previewed, url), request)));
   }
-  if (request.method !== "GET") return refuse(404, "Not found");
-  if (isPreview(request, dev)) return uncached(await site(request));
-  return dev ? refuse(404, "Not found") : uncached(Response.redirect(SITE.url + pathname + search, 302));
+  if (url.pathname !== "/") return refuse(404, "Not found");
+  if (request.headers.has("Sec-Fetch-Site")) return refuse(403, "Forbidden");
+  return uncached(await createMcpHandler(() => createServer({ db, saver, origin: url.origin })).fetch(request));
 }

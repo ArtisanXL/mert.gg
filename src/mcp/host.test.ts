@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { isMcpHost, isPreview, previewPath } from "./host.ts";
+import { isMcpHost } from "./host.ts";
 
 it("answers MCP on one hostname only", () => {
   expect(isMcpHost("mcp.mert.gg", false)).toBe(true);
@@ -11,12 +11,4 @@ it("answers MCP on one hostname only", () => {
 it("has a local hostname in development", () => {
   expect(isMcpHost("mcp.localhost", true)).toBe(true);
   expect(isMcpHost("localhost", true)).toBe(false);
-});
-
-it("knows previews by their hostname and address", () => {
-  const at = (url: string) => isPreview(new Request(url), false);
-  expect(at(`https://mcp.mert.gg${previewPath("tr", "a-b")}`)).toBe(true);
-  expect(at(`https://mert.gg${previewPath("tr", "a-b")}`)).toBe(false);
-  expect(at("https://mcp.mert.gg/tr/blog/a-b/")).toBe(false);
-  expect(at("https://mcp.mert.gg/tr/preview/a/b/")).toBe(false);
 });

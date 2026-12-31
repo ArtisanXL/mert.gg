@@ -27,7 +27,7 @@ interface PostRow {
   is_featured: number;
   noindex: number;
   word_count: number;
-  published_at: string;
+  shown_at: string;
   revised_at: string | null;
   tags: string;
 }
@@ -43,14 +43,24 @@ interface TopicRow {
 
 const labelColumn: Record<Locale, string> = { tr: "label_tr", en: "label_en" };
 
-const selectPosts = (locale: Locale) => `
+const PUBLISHED = { condition: "p.status = 'published'", date: "p.published_at" };
+
+/** One draft among the published posts. When it was never published it is dated `?3`: publishing it sets the date. */
+const WITH_DRAFT = {
+  condition: "(p.status = 'published' OR p.slug = ?2)",
+  date: "iif(p.status = 'draft' AND p.first_published_at IS NULL, ?3, p.published_at)",
+};
+
+const postsSql = (locale: Locale, { condition, date }: typeof PUBLISHED) => `
   SELECT p.id, p.locale, p.slug, p.title, p.description, p.translation_key,
          p.canonical_url, p.image, p.is_featured, p.noindex, p.word_count,
-         p.published_at, p.revised_at,
+         ${date} AS shown_at, p.revised_at,
          (SELECT json_group_array(json_object('slug', t.slug, 'label', t.${labelColumn[locale]}) ORDER BY pt.position)
             FROM post_tags pt JOIN tags t ON t.id = pt.tag_id
            WHERE pt.post_id = p.id) AS tags
-    FROM posts p`;
+    FROM posts p
+   WHERE p.locale = ?1 AND ${condition}
+   ORDER BY shown_at DESC, p.slug`;
 
 function toPost(row: PostRow): Post {
   return {
@@ -59,7 +69,7 @@ function toPost(row: PostRow): Post {
     slug: row.slug,
     title: row.title,
     description: row.description,
-    pubDate: new Date(row.published_at),
+    pubDate: new Date(row.shown_at),
     updatedDate: row.revised_at ? new Date(row.revised_at) : undefined,
     tags: JSON.parse(row.tags) as Tag[],
     featured: row.is_featured === 1,
@@ -86,22 +96,17 @@ export function createStore(db: D1Database) {
     /** Published posts, newest first. */
     posts: (locale: Locale): Promise<Post[]> =>
       once(`posts:${locale}`, async () => {
-        const { results } = await db
-          .prepare(
-            `${selectPosts(locale)} WHERE p.locale = ? AND p.status = 'published' ORDER BY p.published_at DESC, p.slug`,
-          )
-          .bind(locale)
-          .all<PostRow>();
+        const { results } = await db.prepare(postsSql(locale, PUBLISHED)).bind(locale).all<PostRow>();
         return results.map(toPost);
       }),
 
-    /** One draft, for its preview only. A draft that was never published gets today's date. */
-    draft: async (locale: Locale, slug: string): Promise<Post | undefined> => {
-      const row = await db
-        .prepare(`${selectPosts(locale)} WHERE p.locale = ? AND p.slug = ? AND p.status = 'draft'`)
-        .bind(locale, slug)
-        .first<PostRow>();
-      return row ? toPost({ ...row, published_at: row.published_at ?? new Date().toISOString() }) : undefined;
+    /** Only for the preview: the published posts and one more, where it would be if it was published now. */
+    postsWithDraft: async (locale: Locale, slug: string, now = new Date()): Promise<Post[]> => {
+      const { results } = await db
+        .prepare(postsSql(locale, WITH_DRAFT))
+        .bind(locale, slug, now.toISOString())
+        .all<PostRow>();
+      return results.map(toPost);
     },
 
     /** Rendered body of one post. Kept out of `posts()` so lists stay small. */
