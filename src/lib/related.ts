@@ -39,7 +39,7 @@ export function findRelated(
     .map((post) => {
       const base = jaccard(currentTags, slugs(post));
       const featuredBoost = post.featured ? 0.1 : 0;
-      return { post, score: base + featuredBoost };
+      return { post, score: base === 0 ? 0 : base + featuredBoost };
     })
     .filter((r) => r.score > 0)
     .sort((a, b) => b.score - a.score)

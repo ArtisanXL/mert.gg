@@ -46,7 +46,8 @@ it("relates posts of the same language by shared tags", () => {
   const far = post({ slug: "far" }, "php", "db", "ops");
   const english = post({ slug: "english", locale: "en" }, "php", "edge");
   const none = post({ slug: "none" }, "db");
-  const related = findRelated(current, [current, far, none, english, close]);
+  const featured = post({ slug: "featured", featured: true }, "db");
+  const related = findRelated(current, [current, far, none, featured, english, close]);
   expect(related.map((r) => r.post.slug)).toEqual(["close", "far"]);
 });
 
