@@ -29,7 +29,7 @@ beforeEach(async () => {
   time = START;
   const now = () => time;
   saver = createPostSaver({ db, images: { put, delete: remove }, render: async (markdown) => ({ html: `<p>${markdown}</p>`, rawHtml: [] }), draw, clearPages, now });
-  proposals = createProposals(db, async () => saver, now);
+  proposals = createProposals(db, async () => saver, async () => new Response(), now);
   deleting = createDeleting(db, async () => saver);
 });
 
@@ -140,6 +140,7 @@ describe("a proposal", () => {
     expect(await post("sample-draft", { status: "published", counterpart: "yalniz" })).toMatchObject({
       difference: { counterpart: { from: null, to: "tr/yalniz" } },
       readersGet: { counterpart: { address: "tr/yalniz", status: "published" } },
+      checks: { warnings: [{ post: "en/sample-draft", problem: expect.stringContaining("no tags") }], notChecked: [] },
     });
   });
 
