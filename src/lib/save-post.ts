@@ -8,6 +8,9 @@
  */
 import type { Locale } from "~/i18n";
 import { countWords, fieldProblems, linkProblems, slugProblems } from "./content-checks.ts";
+import {
+  addressIsFreeStatement, type Deleted, deletedPostSeenAt, listDeletedPostStatement, takeOffListStatements,
+} from "./deleted-content.ts";
 import type { Render } from "./markdown.ts";
 import type { OgRenderInput } from "./share-image-drawing.ts";
 import { shareImageKey, TAGS_ON_IMAGE } from "./share-image.ts";
@@ -53,7 +56,7 @@ export interface SavedPost extends PostRef {
 
 export interface SavingTools {
   db: D1Database;
-  images: Pick<R2Bucket, "put">;
+  images: Pick<R2Bucket, "put" | "delete">;
   render: Render;
   draw: (input: OgRenderInput) => Promise<Uint8Array<ArrayBuffer>>;
   /** Drops the cached pages. Throws when that fails. */
@@ -80,6 +83,7 @@ export interface PostState extends PostFields {
   publishedAt: string | null;
   revisedAt: string | null;
   firstPublishedAt: string | null;
+  createdAt: string;
 }
 
 const flag = (column: string) => `json(iif(p.${column}, 'true', 'false'))`;
@@ -91,7 +95,8 @@ export const POST_JSON = `json_object(
                   FROM post_tags pt JOIN tags t ON t.id = pt.tag_id WHERE pt.post_id = p.id)),
   'translationKey', p.translation_key, 'featured', ${flag("is_featured")}, 'noindex', ${flag("noindex")},
   'canonical', p.canonical_url, 'image', p.image, 'status', p.status,
-  'publishedAt', p.published_at, 'revisedAt', p.revised_at, 'firstPublishedAt', p.first_published_at)`;
+  'publishedAt', p.published_at, 'revisedAt', p.revised_at, 'firstPublishedAt', p.first_published_at,
+  'createdAt', p.created_at)`;
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -123,7 +128,7 @@ const named = <T extends object>(change: T) =>
   Object.fromEntries(Object.entries(change).filter(([, value]) => value !== undefined)) as T;
 
 /** `changed` names what could have been changed by someone else, `taken` the new address. */
-function refusal(error: unknown, { changed, taken }: { changed: string; taken: string }): unknown {
+function refusal(error: unknown, { changed, taken }: { changed: string; taken?: string }): unknown {
   const message = error instanceof Error ? error.message : "";
   if (message.includes("previous_copies.body")) {
     return new SaveRefused("changed", `${changed} was changed in the meantime. Read it again first.`);
@@ -182,6 +187,16 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
     }
   }
 
+  async function removeShareImage(locale: Locale, slug: string): Promise<Outcome> {
+    try {
+      await images.delete(shareImageKey(locale, slug));
+      return "done";
+    } catch (error) {
+      console.error(error);
+      return "failed";
+    }
+  }
+
   async function clear(): Promise<Outcome> {
     try {
       await clearPages();
@@ -190,6 +205,17 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
       console.error(error);
       return "failed";
     }
+  }
+
+  /** An address that readers saw stays with its post, also when that is deleted. */
+  async function checkAddress(locale: Locale, slug: string): Promise<void> {
+    const deleted = await deletedPostSeenAt(db, locale, slug);
+    if (!deleted) return;
+    const { title } = JSON.parse(deleted.body) as PostState;
+    throw new SaveRefused(
+      "address taken",
+      `Readers once saw “${title}” at ${locale}/${slug}. It is deleted, and its address can't show another post. Bring it back with bring_back and copy ${deleted.copy}, or choose another address.`,
+    );
   }
 
   /** D1 doesn't say which of several new posts was refused. */
@@ -231,6 +257,43 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
       )
       .bind(translationKey, locale);
 
+  /** Adds the row of a draft. `kept` is what a deleted one had. */
+  const insertStatement = (
+    locale: Locale,
+    post: PostFields,
+    html: string,
+    kept?: PostRef & Pick<PostState, "publishedAt" | "revisedAt" | "firstPublishedAt" | "createdAt">,
+  ) =>
+    db
+      .prepare(
+        `INSERT INTO posts (locale, slug, title, description, content_md, content_html, word_count,
+                            translation_key, is_featured, noindex, canonical_url, image, status,
+                            id, revision, published_at, revised_at, first_published_at, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 'draft',
+                 ?13, ?14, ?15, ?16, ?17, coalesce(?18, CURRENT_TIMESTAMP)) RETURNING id`,
+      )
+      .bind(
+        locale, post.slug, post.title, post.description, post.markdown, html, countWords(post.markdown),
+        post.translationKey, Number(post.featured), Number(post.noindex), post.canonical, post.image,
+        kept?.id ?? null, kept?.revision ?? 1, kept?.publishedAt ?? null, kept?.revisedAt ?? null,
+        kept?.firstPublishedAt ?? null, kept?.createdAt ?? null,
+      );
+
+  /** Takes the translation key from a post when its counterpart, deleted or not, doesn't have it or another post does. */
+  const unlinkStatement = (locale: Locale, { id }: PostRef) =>
+    db
+      .prepare(
+        `UPDATE posts SET translation_key = NULL
+          WHERE id = ?1 AND translation_key IS NOT NULL
+            AND (EXISTS (SELECT 1 FROM posts o WHERE o.translation_key = posts.translation_key AND o.locale = ?2 AND o.id <> ?1)
+              OR NOT EXISTS (SELECT 1 FROM posts o WHERE o.translation_key = posts.translation_key AND o.locale <> ?2)
+                 AND NOT EXISTS (SELECT 1 FROM deleted_content d JOIN previous_copies c ON c.id = d.copy
+                                  WHERE d.kind = 'post' AND json_extract(c.body, '$.translationKey') = posts.translation_key
+                                    AND json_extract(c.body, '$.locale') <> ?2))
+          RETURNING id`,
+      )
+      .bind(id, locale);
+
   async function prepareDraft(locale: Locale, draft: NewDraft) {
     const post = fieldsOf({
       tags: [], translationKey: null, featured: false, noindex: false, canonical: null, image: null,
@@ -238,22 +301,14 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
     });
     checkFields(post);
     await checkLinks(locale, post, 0);
+    await checkAddress(locale, post.slug);
     const { html } = await render(post.markdown);
     return {
       locale,
       slug: post.slug,
       translationKey: post.translationKey,
-      insert: db
-        .prepare(
-          `INSERT INTO posts (locale, slug, title, description, content_md, content_html, word_count,
-                              translation_key, is_featured, noindex, canonical_url, image, status)
-           VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 'draft') RETURNING id`,
-        )
-        .bind(
-          locale, post.slug, post.title, post.description, post.markdown, html, countWords(post.markdown),
-          post.translationKey, Number(post.featured), Number(post.noindex), post.canonical, post.image,
-        ),
-      after: [tagStatement(locale, post), oneCounterpartStatement(locale, post)],
+      insert: insertStatement(locale, post, html),
+      after: [tagStatement(locale, post), oneCounterpartStatement(locale, post), addressIsFreeStatement(db, locale, post.slug)],
     };
   }
 
@@ -274,6 +329,7 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
         ...linkStatements(counterpart, prepared[0]?.translationKey ?? null),
       ])
       .catch(async (error) => {
+        for (const { locale, slug } of prepared) await checkAddress(locale, slug);
         throw refusal(error, { changed: "The counterpart", taken: await takenAddress(prepared) });
       });
     return prepared.map(({ locale, slug }, i) => ({
@@ -307,6 +363,7 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
     }
     checkFields(post);
     await checkLinks(locale, post, id);
+    if (post.slug !== before.slug) await checkAddress(locale, post.slug);
 
     const time = now().toISOString();
     const firstTime = status === "published" && !before.firstPublishedAt;
@@ -320,6 +377,7 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
       publishedAt: firstTime ? time : before.publishedAt,
       revisedAt: firstTime ? null : before.firstPublishedAt && saysMore ? time : before.revisedAt,
       firstPublishedAt: firstTime ? time : before.firstPublishedAt,
+      createdAt: before.createdAt,
     };
     const shown = ({ tags }: PostFields) => tags.slice(0, TAGS_ON_IMAGE);
     const drawAgain =
@@ -375,10 +433,12 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
           db.prepare("DELETE FROM post_tags WHERE post_id = ?1").bind(id),
           tagStatement(locale, post),
           oneCounterpartStatement(locale, post),
+          addressIsFreeStatement(db, locale, post.slug),
           ...linkStatements(counterpart, post.translationKey),
           ...alongside,
         ])
-        .catch((error) => {
+        .catch(async (error) => {
+          if (post.slug !== before.slug) await checkAddress(locale, post.slug);
           throw refusal(error, {
             changed: counterpart ? `${address} or its counterpart` : address,
             taken: `${locale}/${post.slug}`,
@@ -390,6 +450,91 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
       return {
         id, revision: revision + 1, locale, slug: post.slug, status, publishedAt, revisedAt, shareImage,
         pageCache: visible ? await clear() : "not needed",
+      };
+    },
+
+    /**
+     * Deletes a draft, and keeps what it said in its last previous copy.
+     *
+     * Stops when it is not a draft at that revision any more. `alongside` is saved with it, or not at all.
+     */
+    async deleteDraft({ id, revision }: PostRef, alongside: D1PreparedStatement[] = []) {
+      const results = await db
+        .batch<{ locale: Locale; slug: string; copy: number; wasPublished: number }>([
+          db
+            .prepare(
+              `INSERT INTO previous_copies (kind, subject, body)
+               VALUES ('post', ?3, (SELECT ${POST_JSON} FROM posts p WHERE p.id = ?1 AND p.revision = ?2 AND p.status = 'draft'))`,
+            )
+            .bind(id, revision, String(id)),
+          listDeletedPostStatement(db, id),
+          db.prepare("DELETE FROM post_tags WHERE post_id = ?1").bind(id),
+          db
+            .prepare(
+              `DELETE FROM posts WHERE id = ?1
+               RETURNING locale, slug, first_published_at IS NOT NULL AS wasPublished,
+                         (SELECT copy FROM deleted_content WHERE kind = 'post' AND subject = ?2) AS copy`,
+            )
+            .bind(id, String(id)),
+          ...alongside,
+        ])
+        .catch((error) => {
+          throw refusal(error, { changed: "The draft" });
+        });
+      const { locale, slug, copy, wasPublished } = results[3]!.results[0]!;
+      return {
+        address: `${locale}/${slug}`,
+        copy,
+        shareImage: await removeShareImage(locale, slug),
+        pageCache: wasPublished ? await clear() : ("not needed" as const),
+      };
+    },
+
+    /**
+     * Restores a deleted post as a draft, with its id and dates and a higher revision than it had.
+     *
+     * `unlinked` says that its counterpart is not linked to it any more.
+     */
+    async bringBack(deleted: Deleted, newSlug?: string): Promise<{ post: SavedPost; unlinked: boolean }> {
+      const post = JSON.parse(deleted.body) as PostState;
+      const { locale } = post;
+      const slug = newSlug ?? post.slug;
+      if (slug !== post.slug) {
+        if (deleted.wasPublished) {
+          throw new SaveRefused("invalid", `${deleted.address} has been published, so its address can't change.`);
+        }
+        const problems = slugProblems(slug);
+        if (problems.length > 0) throw new SaveRefused("invalid", problems.join(", "));
+      }
+      if (!deleted.wasPublished) await checkAddress(locale, slug);
+      const ref: PostRef = { id: Number(deleted.subject), revision: deleted.revision + 1 };
+      const { html } = await render(post.markdown);
+
+      const results = await db
+        .batch([
+          ...takeOffListStatements(db, deleted),
+          insertStatement(locale, { ...post, slug }, html, { ...post, ...ref }),
+          tagStatement(locale, { ...post, slug }),
+          unlinkStatement(locale, ref),
+          addressIsFreeStatement(db, locale, slug),
+        ])
+        .catch(async (error) => {
+          if (!deleted.wasPublished) await checkAddress(locale, slug);
+          const other = await db
+            .prepare("SELECT title FROM posts WHERE locale = ?1 AND slug = ?2 AND id <> ?3")
+            .bind(locale, slug, ref.id)
+            .first<string>("title");
+          if (other !== null) {
+            throw new SaveRefused("address taken", `“${other}” is at ${locale}/${slug} now. Give the draft another address with "newSlug".`);
+          }
+          throw refusal(error, { changed: deleted.address, taken: `${locale}/${slug}` });
+        });
+      return {
+        post: {
+          ...ref, locale, slug, status: "draft", publishedAt: post.publishedAt, revisedAt: post.revisedAt,
+          shareImage: "not needed", pageCache: "not needed",
+        },
+        unlinked: results[4]!.results.length > 0,
       };
     },
 
