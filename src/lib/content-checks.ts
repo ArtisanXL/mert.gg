@@ -60,4 +60,7 @@ export function linkProblems(posts: Linked[], tags: { slug: string }[]): string[
   return problems;
 }
 
+/** Addresses and tags are made of these. */
+export const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
 export const countWords = (markdown: string): number => markdown.trim().split(/\s+/).length;

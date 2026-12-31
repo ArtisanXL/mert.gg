@@ -43,16 +43,14 @@ interface TopicRow {
 
 const labelColumn: Record<Locale, string> = { tr: "label_tr", en: "label_en" };
 
-const postsSql = (locale: Locale) => `
+const selectPosts = (locale: Locale) => `
   SELECT p.id, p.locale, p.slug, p.title, p.description, p.translation_key,
          p.canonical_url, p.image, p.is_featured, p.noindex, p.word_count,
          p.published_at, p.revised_at,
          (SELECT json_group_array(json_object('slug', t.slug, 'label', t.${labelColumn[locale]}) ORDER BY pt.position)
             FROM post_tags pt JOIN tags t ON t.id = pt.tag_id
            WHERE pt.post_id = p.id) AS tags
-    FROM posts p
-   WHERE p.locale = ? AND p.status = 'published'
-   ORDER BY p.published_at DESC, p.slug`;
+    FROM posts p`;
 
 function toPost(row: PostRow): Post {
   return {
@@ -88,9 +86,23 @@ export function createStore(db: D1Database) {
     /** Published posts, newest first. */
     posts: (locale: Locale): Promise<Post[]> =>
       once(`posts:${locale}`, async () => {
-        const { results } = await db.prepare(postsSql(locale)).bind(locale).all<PostRow>();
+        const { results } = await db
+          .prepare(
+            `${selectPosts(locale)} WHERE p.locale = ? AND p.status = 'published' ORDER BY p.published_at DESC, p.slug`,
+          )
+          .bind(locale)
+          .all<PostRow>();
         return results.map(toPost);
       }),
+
+    /** One draft, for its preview only. A draft that was never published gets today's date. */
+    draft: async (locale: Locale, slug: string): Promise<Post | undefined> => {
+      const row = await db
+        .prepare(`${selectPosts(locale)} WHERE p.locale = ? AND p.slug = ? AND p.status = 'draft'`)
+        .bind(locale, slug)
+        .first<PostRow>();
+      return row ? toPost({ ...row, published_at: row.published_at ?? new Date().toISOString() }) : undefined;
+    },
 
     /** Rendered body of one post. Kept out of `posts()` so lists stay small. */
     postHtml: async (id: number): Promise<string> =>

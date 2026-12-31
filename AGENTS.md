@@ -45,7 +45,7 @@ pnpm og                # after adding a post: draws its share image into local R
 - `content/drafts/`: not imported, so it exists only on that computer.
 - `sample-content/`: made-up text with the same files and every page field. `src/lib/store.ts` takes its types from it.
 
-In the Worker, save posts only through `src/lib/save-post.ts`. It keeps the previous copy, refuses a save based on an old revision, and holds the rules for dates and addresses.
+In the Worker, save posts only through `src/lib/save-post.ts`. It keeps the previous copy, refuses a save based on an old revision, and holds the rules for dates and addresses. A page on `mcp.mert.gg` may show HTML from a draft, so the tools refuse every request with an `Origin`; keep it that way.
 
 Pages are cached for five minutes, so a live content change takes about that long to show.
 

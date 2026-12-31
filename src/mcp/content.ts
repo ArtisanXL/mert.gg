@@ -65,15 +65,15 @@ export async function listPosts(db: D1Database, filter: { locale?: Locale; statu
 
 export async function getPost(db: D1Database, locale: Locale, slug: string) {
   const row = await db
-    .prepare(`SELECT ${POST_FIELDS}, p.content_md FROM posts p WHERE p.locale = ? AND p.slug = ?`)
+    .prepare(`SELECT ${POST_FIELDS}, p.id, p.revision, p.content_md FROM posts p WHERE p.locale = ? AND p.slug = ?`)
     .bind(locale, slug)
-    .first<PostRow & { content_md: string }>();
+    .first<PostRow & { id: number; revision: number; content_md: string }>();
   if (!row) return undefined;
   const counterpart = await db
     .prepare("SELECT locale, slug, status FROM posts WHERE translation_key = ? AND locale <> ?")
     .bind(row.translation_key, locale)
     .first<{ locale: Locale; slug: string; status: Status }>();
-  return { ...toPost(row), counterpart, markdown: row.content_md };
+  return { id: row.id, revision: row.revision, ...toPost(row), counterpart, markdown: row.content_md };
 }
 
 export async function listPages(db: D1Database) {

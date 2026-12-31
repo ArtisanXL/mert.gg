@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createPostSaver, type PostRef, type SavingTools } from "./save-post.ts";
+import { createPostSaver, type NewDraft, type PostRef, type SavingTools } from "./save-post.ts";
 import { sampleDatabase } from "./test-database.ts";
 
 const TODAY = "2026-06-01T10:00:00.000Z";
@@ -27,6 +27,7 @@ beforeEach(async () => {
   } as unknown as SavingTools);
 });
 
+const createDraft = async (locale: "tr" | "en", draft: NewDraft) => (await saver.createDrafts({ [locale]: draft }))[0]!;
 const row = (id: number) => db.prepare("SELECT * FROM posts WHERE id = ?").bind(id).first<Record<string, unknown>>();
 const count = (table: string) => db.prepare(`SELECT count(*) AS n FROM ${table}`).first<number>("n");
 const copies = async (id: number) =>
@@ -37,7 +38,7 @@ const sample = async (slug = "sample-post"): Promise<PostRef> =>
 
 describe("a new draft", () => {
   it("is saved with its HTML, tags and no dates", async () => {
-    const saved = await saver.createDraft("en", { ...text, tags: ["edge"] });
+    const saved = await createDraft("en", { ...text, tags: ["edge"] });
     expect(saved).toMatchObject({ revision: 1, status: "draft", publishedAt: null, shareImage: "not needed", pageCache: "not needed" });
     expect(await row(saved.id)).toMatchObject({
       status: "draft", content_html: "<p>Two words</p>", word_count: 2, published_at: null, first_published_at: null,
@@ -48,20 +49,31 @@ describe("a new draft", () => {
 
   it("is refused with every mistake in it", async () => {
     const before = await count("posts");
-    await expect(saver.createDraft("en", { ...text, slug: "Not good", title: " ", markdown: "" })).rejects.toMatchObject({
+    await expect(createDraft("en", { ...text, slug: "Not good", title: " ", markdown: "" })).rejects.toMatchObject({
       reason: "invalid",
       message: '"title" should be a string, "slug" can only have a-z, 0-9 and single hyphens between them, "markdown" is empty',
     });
-    await expect(saver.createDraft("en", { ...text, tags: ["nope"] })).rejects.toThrow('tag "nope" does not exist');
-    await expect(saver.createDraft("en", { ...text, tags: ["edge", "edge"] })).rejects.toThrow("the same tag twice");
-    await expect(saver.createDraft("en", { ...text, translationKey: "sample" })).rejects.toThrow("is also on en/sample-post");
+    await expect(createDraft("en", { ...text, tags: ["nope"] })).rejects.toThrow('tag "nope" does not exist');
+    await expect(createDraft("en", { ...text, tags: ["edge", "edge"] })).rejects.toThrow("the same tag twice");
+    await expect(createDraft("en", { ...text, translationKey: "sample" })).rejects.toThrow("is also on en/sample-post");
     expect(await count("posts")).toBe(before);
   });
 
   it("can't take an address that is in use", async () => {
-    await expect(saver.createDraft("en", { ...text, slug: "sample-post" })).rejects.toMatchObject({ reason: "address taken" });
-    expect((await saver.createDraft("tr", { ...text, slug: "sample-post" })).slug).toBe("sample-post");
+    await expect(createDraft("en", { ...text, slug: "sample-post" })).rejects.toMatchObject({ reason: "address taken" });
+    expect((await createDraft("tr", { ...text, slug: "sample-post" })).slug).toBe("sample-post");
   });
+});
+
+it("saves two drafts together or not at all", async () => {
+  const saved = await saver.createDrafts({ tr: { ...text, translationKey: "k" }, en: { ...text, translationKey: "k" } });
+  expect(saved.map(({ locale, id }) => [locale, id > 0])).toEqual([["tr", true], ["en", true]]);
+  expect(saved[0]!.id).not.toBe(saved[1]!.id);
+  const before = await count("posts");
+  await expect(
+    saver.createDrafts({ tr: { ...text, slug: "fine" }, en: { ...text, slug: "sample-post" } }),
+  ).rejects.toThrow("There is already a post at tr/fine or en/sample-post.");
+  expect(await count("posts")).toBe(before);
 });
 
 describe("a change", () => {
@@ -106,7 +118,7 @@ describe("a change", () => {
   });
 
   it("leaves everything as it was when a later part fails", async () => {
-    const draft = await saver.createDraft("en", text);
+    const draft = await createDraft("en", text);
     await expect(saver.change(draft, { slug: "sample-post", title: "X" }, typo)).rejects.toMatchObject({ reason: "address taken" });
     expect(await row(draft.id)).toMatchObject({ slug: "new-post", title: "New", revision: 1 });
     expect(await copies(draft.id)).toEqual([]);
@@ -131,7 +143,7 @@ describe("dates and address", () => {
   });
 
   it("moves the revised date only when a published post says something else", async () => {
-    let post = await saver.change(await saver.createDraft("en", text), { markdown: "More of it" }, { revised: true });
+    let post = await saver.change(await createDraft("en", text), { markdown: "More of it" }, { revised: true });
     expect(post.revisedAt).toBeNull();
     post = await saver.change(post, { status: "published" }, { revised: true });
     expect(post.revisedAt).toBeNull();
@@ -145,7 +157,7 @@ describe("dates and address", () => {
   });
 
   it("keeps the address once published, also as a draft again", async () => {
-    let post = await saver.change(await saver.createDraft("en", text), { slug: "better" }, typo);
+    let post = await saver.change(await createDraft("en", text), { slug: "better" }, typo);
     expect(post.slug).toBe("better");
     post = await saver.change(post, { status: "published" }, typo);
     await expect(saver.change(post, { slug: "worse" }, typo)).rejects.toThrow("its address can't change");
@@ -156,7 +168,7 @@ describe("dates and address", () => {
 
 describe("share image and page cache", () => {
   it("draws when published, and when the title or a shown tag changes", async () => {
-    let post = await saver.change(await saver.createDraft("en", { ...text, tags: ["edge"] }), { status: "published" }, typo);
+    let post = await saver.change(await createDraft("en", { ...text, tags: ["edge"] }), { status: "published" }, typo);
     expect(post).toMatchObject({ shareImage: "done", pageCache: "done" });
     expect(tools.draw).toHaveBeenLastCalledWith({ title: "New", tags: ["Edge"], locale: "en" });
     expect(tools.put.mock.lastCall![0]).toBe("en/blog/new-post/og.png");

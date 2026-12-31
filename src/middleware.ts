@@ -1,5 +1,6 @@
 import { defineMiddleware } from "astro:middleware";
 import { env } from "cloudflare:workers";
+import { isPreview } from "~/mcp/host";
 import { createStore } from "~/lib/store";
 
 /**
@@ -12,6 +13,6 @@ export const onRequest = defineMiddleware(async (context, next) => {
   context.locals.store = createStore(env.DB);
   const response = await next();
   // Only complete pages: not 404s, and not `/`, whose redirect depends on the visitor.
-  if (response.status === 200) context.cache.set(PAGE_CACHE);
+  if (response.status === 200 && !isPreview(context.request)) context.cache.set(PAGE_CACHE);
   return response;
 });

@@ -7,7 +7,7 @@
  * refuses that, and D1 undoes the whole batch.
  */
 import type { Locale } from "~/i18n";
-import { countWords, fieldProblems, linkProblems } from "./content-checks.ts";
+import { countWords, fieldProblems, linkProblems, SLUG } from "./content-checks.ts";
 import type { OgRenderInput } from "./share-image-drawing.ts";
 import { shareImageKey, TAGS_ON_IMAGE } from "./share-image.ts";
 
@@ -92,8 +92,6 @@ const POST_JSON = `json_object(
   'translationKey', p.translation_key, 'featured', ${flag("is_featured")}, 'noindex', ${flag("noindex")},
   'canonical', p.canonical_url, 'image', p.image, 'status', p.status,
   'publishedAt', p.published_at, 'revisedAt', p.revised_at, 'firstPublishedAt', p.first_published_at)`;
-
-const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -194,36 +192,39 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
   }
 
   return {
-    /** Adds a post that readers don't see yet. */
-    async createDraft(locale: Locale, draft: NewDraft): Promise<SavedPost> {
-      const post = fieldsOf({
-        tags: [], translationKey: null, featured: false, noindex: false, canonical: null, image: null,
-        ...named(draft),
+    /** Adds posts that readers don't see yet, one in each language given. All of them or none. */
+    async createDrafts(drafts: Partial<Record<Locale, NewDraft>>): Promise<SavedPost[]> {
+      const posts = await Promise.all(
+        (Object.entries(drafts) as [Locale, NewDraft][]).map(async ([locale, draft]) => {
+          const post = fieldsOf({
+            tags: [], translationKey: null, featured: false, noindex: false, canonical: null, image: null,
+            ...named(draft),
+          });
+          checkFields(post);
+          await checkLinks(locale, post, 0);
+          return { locale, post, html: await render(post.markdown) };
+        }),
+      );
+      const statements = posts.flatMap(({ locale, post, html }) => [
+        db
+          .prepare(
+            `INSERT INTO posts (locale, slug, title, description, content_md, content_html, word_count,
+                                translation_key, is_featured, noindex, canonical_url, image, status)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 'draft') RETURNING id`,
+          )
+          .bind(
+            locale, post.slug, post.title, post.description, post.markdown, html, countWords(post.markdown),
+            post.translationKey, Number(post.featured), Number(post.noindex), post.canonical, post.image,
+          ),
+        tagStatement(locale, post),
+      ]);
+      const results = await db.batch<{ id: number }>(statements).catch((error) => {
+        throw refusal(error, posts.map(({ locale, post }) => `${locale}/${post.slug}`).join(" or "));
       });
-      checkFields(post);
-      await checkLinks(locale, post, 0);
-      const html = await render(post.markdown);
-      const [added] = await db
-        .batch<{ id: number }>([
-          db
-            .prepare(
-              `INSERT INTO posts (locale, slug, title, description, content_md, content_html, word_count,
-                                  translation_key, is_featured, noindex, canonical_url, image, status)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 'draft') RETURNING id`,
-            )
-            .bind(
-              locale, post.slug, post.title, post.description, post.markdown, html, countWords(post.markdown),
-              post.translationKey, Number(post.featured), Number(post.noindex), post.canonical, post.image,
-            ),
-          tagStatement(locale, post),
-        ])
-        .catch((error) => {
-          throw refusal(error, `${locale}/${post.slug}`);
-        });
-      return {
-        id: added!.results[0]!.id, revision: 1, locale, slug: post.slug, status: "draft",
+      return posts.map(({ locale, post }, i) => ({
+        id: results[i * 2]!.results[0]!.id, revision: 1, locale, slug: post.slug, status: "draft",
         publishedAt: null, revisedAt: null, shareImage: "not needed", pageCache: "not needed",
-      };
+      }));
     },
 
     /**
@@ -311,3 +312,5 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
     },
   };
 }
+
+export type PostSaver = ReturnType<typeof createPostSaver>;
