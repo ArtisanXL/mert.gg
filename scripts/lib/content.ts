@@ -7,7 +7,7 @@ import type { ListedPicture } from "../../src/lib/pictures.ts";
 import { countWords, fieldProblems, linkProblems } from "../../src/lib/content-checks.ts";
 import { createRenderer } from "../../src/lib/markdown.ts";
 
-const isThere = (path: string) => access(path).then(() => true, () => false);
+export const isThere = (path: string) => access(path).then(() => true, () => false);
 
 export const LOCALES = ["tr", "en"] as const;
 export type Locale = (typeof LOCALES)[number];
