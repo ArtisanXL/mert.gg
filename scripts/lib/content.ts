@@ -2,6 +2,7 @@
 import { access, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import matter from "gray-matter";
+import { countWords, fieldProblems, linkProblems } from "../../src/lib/content-checks.ts";
 import { createRenderer } from "../../src/lib/markdown.ts";
 
 export const LOCALES = ["tr", "en"] as const;
@@ -18,7 +19,8 @@ export interface PostSource {
   noindex: boolean;
   canonical: string | null;
   image: string | null;
-  publishedAt: string;
+  /** Null for a draft that was never published. */
+  publishedAt: string | null;
   revisedAt: string | null;
   tags: string[];
   markdown: string;
@@ -58,39 +60,10 @@ export interface Content {
   pages: PageSource[];
 }
 
-const FIELDS: Record<string, "string" | "date" | "boolean" | "strings"> = {
-  title: "string",
-  description: "string",
-  pubDate: "date",
-  updatedDate: "date",
-  tags: "strings",
-  featured: "boolean",
-  draft: "boolean",
-  translationKey: "string",
-  image: "string",
-  canonical: "string",
-  noindex: "boolean",
-};
-const REQUIRED = ["title", "description", "pubDate"];
-
-const isType = {
-  string: (v: unknown) => typeof v === "string" && v.trim() !== "",
-  date: (v: unknown) => !Number.isNaN(new Date(v as string).valueOf()),
-  boolean: (v: unknown) => typeof v === "boolean",
-  strings: (v: unknown) => Array.isArray(v) && v.every((item) => typeof item === "string"),
-};
-
 /** Parses one post file. Throws with the file's name when its frontmatter is wrong. */
 export function parsePost(source: string, locale: Locale, slug: string): Omit<PostSource, "html"> {
   const { data, content } = matter(source, {});
-  const problems = [
-    ...REQUIRED.filter((key) => data[key] === undefined).map((key) => `"${key}" is missing`),
-    ...Object.entries(data).flatMap(([key, value]) => {
-      const type = FIELDS[key];
-      if (!type) return `"${key}" is not a known field`;
-      return isType[type](value) ? [] : `"${key}" should be a ${type}`;
-    }),
-  ];
+  const problems = fieldProblems(data);
   if (problems.length > 0) {
     throw new Error(`content/posts/${locale}/${slug}.md: ${problems.join(", ")}`);
   }
@@ -105,32 +78,16 @@ export function parsePost(source: string, locale: Locale, slug: string): Omit<Po
     noindex: data.noindex ?? false,
     canonical: data.canonical ?? null,
     image: data.image ?? null,
-    publishedAt: new Date(data.pubDate).toISOString(),
+    publishedAt: data.pubDate ? new Date(data.pubDate).toISOString() : null,
     revisedAt: data.updatedDate ? new Date(data.updatedDate).toISOString() : null,
     tags: data.tags ?? [],
     markdown: content.trim(),
-    wordCount: content.trim().split(/\s+/).length,
+    wordCount: countWords(content),
   };
 }
 
 /** Mistakes that only show when the files are read together. */
-export function findProblems({ posts, tags }: Pick<Content, "posts" | "tags">): string[] {
-  const known = new Set(tags.map((tag) => tag.slug));
-  const problems: string[] = [];
-  const versions = new Map<string, string>();
-  for (const post of posts) {
-    const name = `${post.locale}/${post.slug}`;
-    for (const tag of post.tags) {
-      if (!known.has(tag)) problems.push(`${name}: tag "${tag}" is not in content/tags.json`);
-    }
-    if (!post.translationKey) continue;
-    const key = `${post.locale}:${post.translationKey}`;
-    const other = versions.get(key);
-    if (other) problems.push(`${name}: translationKey "${post.translationKey}" is also on ${other}`);
-    versions.set(key, name);
-  }
-  return problems;
-}
+export const findProblems = ({ posts, tags }: Pick<Content, "posts" | "tags">): string[] => linkProblems(posts, tags);
 
 /**
  * `content/` is not in git: `pnpm content:export` makes it. Without it, a local

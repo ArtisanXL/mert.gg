@@ -32,7 +32,7 @@ export function toPostFile(row: Row): string {
   const lines = [
     `title: ${JSON.stringify(row.title)}`,
     `description: ${JSON.stringify(row.description)}`,
-    `pubDate: ${toDate(row.published_at)}`,
+    row.published_at && `pubDate: ${toDate(row.published_at)}`,
     row.revised_at && `updatedDate: ${toDate(row.revised_at)}`,
     tags.length > 0 && `tags: [${tags.map((tag) => JSON.stringify(tag)).join(", ")}]`,
     row.translation_key && `translationKey: ${JSON.stringify(row.translation_key)}`,

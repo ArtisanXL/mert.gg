@@ -2,7 +2,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { handleMcp } from "./index.ts";
-import { sampleDatabase } from "./test-database.ts";
+import { sampleDatabase } from "~/lib/test-database";
 
 const access = { teamDomain: "team.cloudflareaccess.com", audience: "mcp-application" };
 const team = await generateKeyPair("RS256");

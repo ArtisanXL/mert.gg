@@ -12,6 +12,7 @@
 import { Resvg, initWasm } from "@resvg/resvg-wasm";
 import satori, { init } from "satori/standalone";
 import { SITE } from "../consts.ts";
+import { TAGS_ON_IMAGE } from "./share-image.ts";
 
 type Wasm = WebAssembly.Module | Uint8Array<ArrayBuffer>;
 
@@ -227,7 +228,7 @@ function buildNode({ title, tags, locale }: OgRenderInput) {
                 type: "div",
                 props: {
                   style: { display: "flex" },
-                  children: tags.slice(0, 2).map((t) => tagChip(t)),
+                  children: tags.slice(0, TAGS_ON_IMAGE).map((t) => tagChip(t)),
                 },
               },
               {

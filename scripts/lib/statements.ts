@@ -1,4 +1,4 @@
-/** Turns content into SQL. Every statement can run again without changing the result. */
+/** Turns content into SQL. Every statement can run again without changing what the content says. */
 import type { Content } from "./content.ts";
 
 export interface Statement {
@@ -19,24 +19,29 @@ export function toStatements({ posts, tags, topics, pages }: Content): Statement
     ...tags.map((tag) =>
       statement(
         `INSERT INTO tags (slug, label_tr, label_en) VALUES (${field("slug")}, ${field("tr")}, ${field("en")})
-         ON CONFLICT (slug) DO UPDATE SET label_tr = excluded.label_tr, label_en = excluded.label_en`,
+         ON CONFLICT (slug) DO UPDATE SET label_tr = excluded.label_tr, label_en = excluded.label_en,
+           revision = tags.revision + 1`,
         tag,
       ),
     ),
     ...posts.flatMap((post) => [
       statement(
         `INSERT INTO posts (locale, slug, translation_key, title, description, content_md, content_html,
-                            word_count, status, is_featured, noindex, canonical_url, image, published_at, revised_at)
+                            word_count, status, is_featured, noindex, canonical_url, image, published_at, revised_at,
+                            first_published_at)
          VALUES (${[
            "locale", "slug", "translationKey", "title", "description", "markdown", "html",
            "wordCount", "status", "featured", "noindex", "canonical", "image", "publishedAt", "revisedAt",
-         ].map(field).join(", ")})
+         ].map(field).join(", ")},
+           iif(${field("status")} = 'published', ${field("publishedAt")}, NULL))
          ON CONFLICT (locale, slug) DO UPDATE SET
            translation_key = excluded.translation_key, title = excluded.title, description = excluded.description,
            content_md = excluded.content_md, content_html = excluded.content_html, word_count = excluded.word_count,
            status = excluded.status, is_featured = excluded.is_featured, noindex = excluded.noindex,
            canonical_url = excluded.canonical_url, image = excluded.image, published_at = excluded.published_at,
-           revised_at = excluded.revised_at, updated_at = CURRENT_TIMESTAMP`,
+           revised_at = excluded.revised_at,
+           first_published_at = coalesce(posts.first_published_at, excluded.first_published_at),
+           revision = posts.revision + 1, updated_at = CURRENT_TIMESTAMP`,
         post,
       ),
       statement(
@@ -56,7 +61,8 @@ export function toStatements({ posts, tags, topics, pages }: Content): Statement
         `INSERT INTO topics (slug, position, match_all, match_any)
          VALUES (${field("slug")}, ${field("position")}, ${field("match.all")}, ${field("match.any")})
          ON CONFLICT (slug) DO UPDATE SET position = excluded.position,
-           match_all = excluded.match_all, match_any = excluded.match_any`,
+           match_all = excluded.match_all, match_any = excluded.match_any,
+           revision = topics.revision + 1`,
         { slug: topic.slug, position, match: topic.match },
       ),
       ...(["tr", "en"] as const).map((locale) =>
@@ -72,7 +78,8 @@ export function toStatements({ posts, tags, topics, pages }: Content): Statement
     ...pages.map((page) =>
       statement(
         `INSERT INTO pages (locale, slug, body) VALUES (${field("locale")}, ${field("slug")}, ${field("body")})
-         ON CONFLICT (locale, slug) DO UPDATE SET body = excluded.body, updated_at = CURRENT_TIMESTAMP`,
+         ON CONFLICT (locale, slug) DO UPDATE SET body = excluded.body, revision = pages.revision + 1,
+           updated_at = CURRENT_TIMESTAMP`,
         page,
       ),
     ),
