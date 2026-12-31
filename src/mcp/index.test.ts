@@ -767,7 +767,7 @@ describe("putting a picture on the site from an address", () => {
 
   it("stores a still WebP without metadata, and with its colour profile", async () => {
     await fetchPicture();
-    expect([...stored.files.values()]).toEqual([webp(header(0x20), chunk("ICCP", joined("colours")), frame(1600, 1200))]);
+    expect([...stored.files.values()]).toEqual([webp(header(0x20, 1600, 1200), chunk("ICCP", joined("colours")), frame(1600, 1200))]);
   });
 
   it("never makes a picture larger than it was", async () => {
@@ -784,11 +784,12 @@ describe("putting a picture on the site from an address", () => {
   it("refuses any other result of the conversion", async () => {
     const results = {
       "the original": FILES.JPEG,
-      animated: webp(header(0x02), chunk("ANIM", new Uint8Array(6)), chunk("ANMF", new Uint8Array(16))),
-      "animated by its header only": webp(header(0x02), frame(10, 10)),
+      animated: webp(header(0x02, 10, 10), chunk("ANIM", new Uint8Array(6)), chunk("ANMF", new Uint8Array(16))),
+      "animated by its header only": webp(header(0x02, 10, 10), frame(10, 10)),
       "too wide": webp(frame(1601, 100)),
       "larger than it was": webp(frame(1600, 3001)),
-      "without a picture": webp(header(0)),
+      "without a picture": webp(header(0, 10, 10)),
+      "of another size than it says": webp(header(0, 1700, 10), frame(10, 10)),
       "cut off": webp(frame(10, 10)).slice(0, -4),
     };
     for (const [name, result] of Object.entries(results)) {

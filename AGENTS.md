@@ -51,7 +51,7 @@ In the Worker, save posts only through `src/lib/save-post.ts`. It keeps the prev
 
 The site shows drafts to any request on the MCP hostname, so `src/mcp/index.ts` hands it one only after the sign-in check and marks the answer as not to be cached.
 
-Pictures get on the site only through `src/lib/pictures.ts`. It makes them a small, still WebP without metadata and gives them a random address.
+Pictures get on the site only through `src/lib/pictures.ts`. It makes them a small, still WebP without metadata and gives them a random address. `fetch_picture` stores one at once, without a proposal, because no reader sees it before a post uses it.
 
 Pages are cached for five minutes. A change through the MCP server clears that cache, so it shows at once.
 

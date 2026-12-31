@@ -74,6 +74,12 @@ function sizeOf({ name, data }: Chunk): { width: number; height: number } | unde
   return undefined;
 }
 
+/** Width and height in a `VP8X` chunk, for viewers that go by it. */
+const canvasOf = (data: Uint8Array) => ({
+  width: (view(data).getUint32(4, true) & 0xffffff) + 1,
+  height: (view(data).getUint32(6, true) >>> 8) + 1,
+});
+
 /** Bits in the first byte of a `VP8X` chunk. */
 const HAS = { animation: 0x02, xmp: 0x04, exif: 0x08 };
 
@@ -102,6 +108,8 @@ export function cleanWebp(bytes: Uint8Array): StillWebp | undefined {
     clean.set(data, at + 8);
     if (name === "VP8X") {
       if (data.length < 10 || data[0]! & HAS.animation) return undefined;
+      const canvas = canvasOf(data);
+      if (canvas.width !== size.width || canvas.height !== size.height) return undefined;
       clean[at + 8] = data[0]! & ~(HAS.exif | HAS.xmp);
     }
     at += 8 + data.length + (data.length % 2);

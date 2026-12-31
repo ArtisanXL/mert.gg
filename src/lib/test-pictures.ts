@@ -18,7 +18,8 @@ export const webp = (...chunks: Uint8Array[]) => {
 export const frame = (width: number, height: number) =>
   chunk("VP8 ", joined([0, 0, 0, 0x9d, 0x01, 0x2a, width & 255, width >> 8, height & 255, height >> 8], "pixels!"));
 
-export const header = (flags: number) => chunk("VP8X", joined([flags], new Uint8Array(9)));
+export const header = (flags: number, width: number, height: number) =>
+  chunk("VP8X", joined([flags, 0, 0, 0], uint32(width - 1).slice(0, 3), uint32(height - 1).slice(0, 3)));
 
 export const FILES = {
   JPEG: joined([0xff, 0xd8, 0xff, 0xe0], "photo"),
@@ -60,7 +61,7 @@ export function fakeImages(source: { width: number; height: number }) {
           const width = wanted.fit === "scale-down" ? Math.min(state.source.width, wanted.width!) : (wanted.width ?? state.source.width);
           const height = Math.round((state.source.height * width) / state.source.width);
           const file = webp(
-            header(0x20 | 0x08 | 0x04 | (anim === false ? 0 : 0x02)),
+            header(0x20 | 0x08 | 0x04 | (anim === false ? 0 : 0x02), width, height),
             chunk("ICCP", letters("colours")),
             frame(width, height),
             chunk("EXIF", letters("owner, 41N 29E")),

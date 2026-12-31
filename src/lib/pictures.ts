@@ -9,9 +9,11 @@ const MAX_WIDTH = 1600;
 /** Cloudflare's limits for the Images binding. */
 const LIMITS = { bytes: 20_000_000, side: 12_000, area: 100_000_000 };
 
-/** What Cloudflare's error codes mean for the owner. Any other code is a fault. */
+const ACCEPTED = "JPEG, PNG, GIF, WebP, HEIC and TIFF are accepted.";
 const TOO_LARGE = "The picture is too large for Cloudflare: at most 12,000 pixels on a side and 100 megapixels, all frames of an animation together.";
 const UNREADABLE = "Cloudflare could not read the picture. The file may be damaged.";
+
+/** What Cloudflare's error codes mean for the owner. Any other code is a fault. */
 const REASONS: Record<number, string> = {
   9402: TOO_LARGE,
   9412: UNREADABLE,
@@ -74,10 +76,8 @@ async function read(body: ReadableStream<Uint8Array> | null): Promise<Uint8Array
 
 function checkType(bytes: Uint8Array): void {
   const type = pictureType(bytes);
-  if (!type) throw refuse("This is not a picture of a known type. JPEG, PNG, GIF, WebP, HEIC and TIFF are accepted.");
-  if (type === "SVG" || type === "AVIF") {
-    throw refuse(`${type} pictures are not accepted. JPEG, PNG, GIF, WebP, HEIC and TIFF are.`);
-  }
+  if (!type) throw refuse(`This is not a picture of a known type. ${ACCEPTED}`);
+  if (type === "SVG" || type === "AVIF") throw refuse(`This is ${type}, which can't be stored. ${ACCEPTED}`);
 }
 
 async function explained<T>(step: () => Promise<T>): Promise<T> {
