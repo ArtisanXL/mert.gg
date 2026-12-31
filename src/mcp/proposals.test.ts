@@ -396,3 +396,72 @@ describe("adding and ordering topics", () => {
     expect(await order()).toEqual(["sample-topic", "second", "third"]);
   });
 });
+
+describe("a refresh", () => {
+  const html = async () => (await db.prepare("SELECT content_html FROM posts ORDER BY id").all<{ content_html: string }>()).results;
+  const apart = async () => JSON.stringify(JSON.parse(await everything()), (key, value) => (key === "content_html" ? undefined : value));
+  const count = async () => (await db.prepare("SELECT count(*) AS n FROM posts").first<number>("n"))!;
+
+  it("says what it covers, then makes HTML and images again and nothing else", async () => {
+    await db.prepare("UPDATE posts SET content_html = 'old'").run();
+    const [before, all] = [await apart(), await everything()];
+    const proposal = await proposals.refresh();
+    const drawn = await db.prepare("SELECT count(*) AS n FROM posts WHERE status = 'published' AND image IS NULL").first<number>("n");
+    expect(proposal).toMatchObject({ posts: await count(), shareImages: drawn });
+    expect(await everything()).toBe(all);
+    expect(await proposals.apply(proposal.proposal)).toEqual({ kind: "refresh", refreshed: await count(), failed: [], left: 0, pageCache: "done" });
+    expect((await html()).every(({ content_html }) => content_html.startsWith("<p>"))).toBe(true);
+    expect(put).toHaveBeenCalledTimes(drawn!);
+    expect(await apart()).toBe(before);
+    await expect(proposals.apply(proposal.proposal)).rejects.toThrow("already applied");
+  });
+
+  it("stops before the request runs out of time, and goes on in the next call", async () => {
+    const { proposal, posts } = await proposals.refresh();
+    const refresh = vi.spyOn(saver, "refresh").mockImplementation(async (id) => {
+      time = new Date(time.valueOf() + 15_000);
+      return { address: `en/${id}`, outcome: "done" };
+    });
+    expect(await proposals.apply(proposal)).toMatchObject({ refreshed: 1, left: posts - 1, next: expect.any(String) });
+    for (let left = posts - 1; left > 0; left--) await proposals.apply(proposal);
+    expect(new Set(refresh.mock.calls.map(([id]) => id)).size).toBe(posts);
+    expect(refresh).toHaveBeenCalledTimes(posts);
+    await expect(proposals.apply(proposal)).rejects.toThrow("already applied");
+  });
+
+  it("keeps a post that failed for the next call, and does the others", async () => {
+    const { proposal, posts } = await proposals.refresh();
+    draw.mockRejectedValueOnce(new Error("no"));
+    vi.spyOn(console, "error").mockImplementationOnce(() => {});
+    const first = await proposals.apply(proposal);
+    expect(first).toMatchObject({ refreshed: posts - 1, left: 1, failed: [expect.stringMatching(/^(tr|en)\//)] });
+    expect(await proposals.apply(proposal)).toMatchObject({ refreshed: 1, left: 0, failed: [] });
+  });
+
+  it("goes on after a call that was cut off", async () => {
+    const { proposal, posts } = await proposals.refresh();
+    const real = saver.refresh;
+    let calls = 0;
+    const cut = vi.spyOn(saver, "refresh").mockImplementation(async (id) => {
+      if (++calls === 2) throw new Error("cut off");
+      return real(id);
+    });
+    await expect(proposals.apply(proposal)).rejects.toThrow("cut off");
+    cut.mockRestore();
+    expect(await proposals.apply(proposal)).toMatchObject({ refreshed: posts - 1, left: 0 });
+  });
+
+  it("leaves a post alone that is saved at the same time", async () => {
+    const { id, revision } = (await row("sample-post")) as { id: number; revision: number };
+    const slow = createPostSaver({
+      db, images: { put }, draw, clearPages,
+      render: async () => {
+        await saver.change({ id, revision }, { title: "Better" }, { revised: false });
+        return "stale";
+      },
+    });
+    await slow.refresh(id);
+    expect((await row("sample-post"))!.content_html).not.toBe("stale");
+    expect(draw).toHaveBeenCalledTimes(1);
+  });
+});

@@ -20,6 +20,9 @@ import { addressOf, findPost, type PostAddress, toPostChange, type WantedChange 
 
 const LASTS_MINUTES = 60;
 
+/** How long one call goes on refreshing. A request may use 30 seconds of CPU time, and one post takes far less than the rest. */
+const REFRESH_SECONDS = 15;
+
 type Stored =
   | { kind: "post"; post: PostRef; change: PostChange; revised: boolean; counterpart?: PostRef }
   /** The new content, with the revision it was made from. */
@@ -27,7 +30,9 @@ type Stored =
   | { kind: "page"; page: PageState }
   | { kind: "topic"; topic: TopicState }
   | { kind: "new topic"; topic: NewTopic }
-  | { kind: "topic order"; before: string[]; after: string[] };
+  | { kind: "topic order"; before: string[]; after: string[] }
+  /** The posts that are still to be done. */
+  | { kind: "refresh"; posts: number[] };
 
 type CopyKind = "post" | "page" | "topic" | "tag";
 
@@ -36,7 +41,8 @@ export type Applied =
   | ({ kind: "tag"; tag: string } & Awaited<ReturnType<PostSaver["tagRenamed"]>>)
   | { kind: "page"; page: PageSlug; pageCache: SavedPost["pageCache"] }
   | { kind: "topic"; topic: string; pageCache: SavedPost["pageCache"] }
-  | { kind: "topic order"; order: string[]; pageCache: SavedPost["pageCache"] };
+  | { kind: "topic order"; order: string[]; pageCache: SavedPost["pageCache"] }
+  | { kind: "refresh"; refreshed: number; failed: string[]; left: number; pageCache: SavedPost["pageCache"]; next?: string };
 
 interface Copy {
   id: number;
@@ -209,6 +215,36 @@ export function createProposals(db: D1Database, loadSaver: () => Promise<PostSav
     };
   }
 
+  /** Does as many posts as fit in one request. What is left stays in the proposal, so that applying it again goes on from there. */
+  async function refresh(id: string, posts: number[], saver: PostSaver): Promise<Applied> {
+    const started = now().valueOf();
+    const waiting = [...posts];
+    const failedIds: number[] = [];
+    const failed: string[] = [];
+    let refreshed = 0;
+    while (waiting.length > 0 && now().valueOf() - started < REFRESH_SECONDS * 1000) {
+      const post = waiting.shift()!;
+      const result = await saver.refresh(post);
+      if (result?.outcome === "failed") {
+        failedIds.push(post);
+        failed.push(result.address);
+      } else if (result) {
+        refreshed++;
+      }
+      const left = [...waiting, ...failedIds];
+      await db
+        .prepare("UPDATE proposals SET change = ?2, applied_at = ?3 WHERE id = ?1")
+        .bind(id, JSON.stringify({ kind: "refresh", posts: left } satisfies Stored), left.length === 0 ? now().toISOString() : null)
+        .run();
+    }
+    const left = waiting.length + failedIds.length;
+    return {
+      kind: "refresh", refreshed, failed, left,
+      pageCache: await saver.clearPages(),
+      ...(left > 0 ? { next: "Apply the same proposal again to go on with the posts that are left." } : {}),
+    };
+  }
+
   async function copiesOf(kind: CopyKind, subject: string, current: string) {
     const { results } = await db
       .prepare("SELECT * FROM previous_copies WHERE kind = ?1 AND subject = ?2 ORDER BY id DESC")
@@ -266,6 +302,20 @@ export function createProposals(db: D1Database, loadSaver: () => Promise<PostSav
 
     topicOrder: proposeOrder,
 
+    /** Makes the HTML and share images of every post again, after a change to how the site makes them. */
+    async refresh() {
+      const { results } = await db
+        .prepare("SELECT id, status = 'published' AND image IS NULL AS drawn FROM posts ORDER BY id")
+        .all<{ id: number; drawn: number }>();
+      if (results.length === 0) throw new SaveRefused("missing", "There are no posts.");
+      return {
+        ...(await store({ kind: "refresh", posts: results.map(({ id }) => id) })),
+        posts: results.length,
+        shareImages: results.filter(({ drawn }) => drawn).length,
+        note: "Words, dates and previous copies stay. Drafts get no share image, and an own share image is not touched.",
+      };
+    },
+
     async returnTo(copyId: number, { typo }: { typo: boolean }) {
       const copy = await db.prepare("SELECT * FROM previous_copies WHERE id = ?1").bind(copyId).first<Copy>();
       if (copy?.kind === "tag") {
@@ -317,6 +367,7 @@ export function createProposals(db: D1Database, loadSaver: () => Promise<PostSav
       }
       const change = JSON.parse(row.change) as Stored;
       const saver = await loadSaver();
+      if (change.kind === "refresh") return refresh(id, change.posts, saver);
       const alongside = [db.prepare("UPDATE proposals SET applied_at = ?2 WHERE id = ?1").bind(id, now().toISOString())];
       if (change.kind === "tag") {
         await renameTag(db, change.tag, alongside);
