@@ -128,7 +128,7 @@ describe("tools", () => {
       "get_page", "get_post", "list_pages", "list_posts", "list_previous_copies", "list_tags", "list_topics",
     ]);
     expect(names(({ readOnlyHint, destructiveHint }) => !readOnlyHint && destructiveHint === false)).toEqual([
-      "add_tag", "create_draft", "edit_draft", "propose_new_topic", "propose_page_change", "propose_post_change", "propose_return", "propose_tag_names",
+      "add_tag", "create_draft", "edit_draft", "propose_new_topic", "propose_page_change", "propose_post_change", "propose_refresh", "propose_return", "propose_tag_names",
       "propose_topic_change", "propose_topic_order",
     ]);
     expect(names(({ readOnlyHint, destructiveHint }) => !readOnlyHint && destructiveHint !== false)).toEqual(["apply_proposal"]);
