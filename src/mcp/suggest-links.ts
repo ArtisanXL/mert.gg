@@ -1,7 +1,6 @@
 /** Suggests links between posts. The related posts on the site have their own rule, see `src/lib/related.ts`. */
 import type { Locale } from "~/i18n";
-import { BRAND } from "~/consts";
-import { readFormattedText } from "~/lib/formatted-text";
+import { isOnSite, readFormattedText } from "~/lib/formatted-text";
 import { getPostUrl } from "~/lib/posts";
 import type { Status } from "~/lib/save-post";
 import type { PostAddress } from "./post-changes.ts";
@@ -27,7 +26,7 @@ const MIN_WORDS_WITHOUT_TAG = 3;
 /** The addresses on the site that a post links to. */
 function findLinks({ content_html, ...post }: PostRow): Set<string> {
   const { links } = readFormattedText(content_html, post);
-  return new Set(links.flatMap(({ url }) => (url?.host === BRAND ? [url.pathname.replace(/\/?$/, "/")] : [])));
+  return new Set(links.filter(isOnSite).map(({ url }) => url!.pathname.replace(/\/?$/, "/")));
 }
 
 const toPost = (row: PostRow) => ({

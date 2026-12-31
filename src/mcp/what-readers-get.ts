@@ -1,11 +1,14 @@
 /** Everything that publishing a post would put out, for the owner to see before saying yes. */
-import { BRAND } from "~/consts";
-import { type Address, readFormattedText } from "~/lib/formatted-text";
+import { type Address, isOnSite, readFormattedText } from "~/lib/formatted-text";
 import type { Rendered } from "~/lib/markdown";
 import type { PostState, Status } from "~/lib/save-post";
 import { TAGS_ON_IMAGE } from "~/lib/share-image";
 
-const isOnSite = ({ url }: Address) => url?.host === BRAND;
+/** The post in the other language, such as `tr/ornek-yazi`. */
+export interface Counterpart {
+  address: string;
+  status: Status;
+}
 
 const toText = (address: Address) => {
   const { written, url } = address;
@@ -19,7 +22,7 @@ export async function whatReadersGet(
   db: D1Database,
   post: PostState,
   { html, rawHtml }: Rendered,
-  counterpart: { address: string; status: Status } | null,
+  counterpart: Counterpart | null,
 ) {
   const { results } = await db
     .prepare(

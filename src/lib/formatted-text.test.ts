@@ -22,6 +22,14 @@ describe("reading the formatted text", () => {
     expect((await read('![](a.png) <img src="b.png"> ![ ](c.png)')).pictures.map(({ description }) => description)).toEqual([null, null, null]);
   });
 
+  it("finds the other ways that HTML has for links and pictures", async () => {
+    const written = async (markdown: string) => (await read(markdown)).pictures.map((picture) => picture.written);
+    expect(await links('<map><area href="https://example.com/x"></map>')).toEqual(["https://example.com/x"]);
+    expect(await written('<img srcset="/a.png 1x, /b,c.png 2x" src="/a.png">')).toEqual(["/a.png", "/b,c.png"]);
+    expect(await written('<picture><source srcset="/a.webp"><img src="/a.png"></picture>')).toEqual(["/a.webp", "/a.png"]);
+    expect(await written('<video poster="/a.png" src="/a.mp4"><source src="/b.mp4"></video>')).toEqual(["/a.png"]);
+  });
+
   it("ignores comments, code, scripts and what attributes say", async () => {
     const html = '<a href="https://example.com/x">a</a><img src="/a.png">';
     for (const markdown of [

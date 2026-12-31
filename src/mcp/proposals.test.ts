@@ -113,6 +113,13 @@ describe("a proposal", () => {
     expect((await post("sample-post", { status: "published" })).sinceLastPublished).toContain("no copy");
   });
 
+  it("names the counterpart that readers last saw, also when that post was unlinked since", async () => {
+    await proposals.apply((await post("sample-post", { status: "draft" })).proposal);
+    await proposals.apply((await post("ornek-yazi", { counterpart: null }, rewrite, "tr")).proposal);
+    await proposals.apply((await post("ornek-yazi", { title: "Yeni" }, rewrite, "tr")).proposal);
+    expect((await post("sample-post", { status: "published" })).sinceLastPublished).toEqual({ counterpart: { from: "tr/ornek-yazi", to: null } });
+  });
+
   it("publishes only what the preview shows, and can link the counterpart at the same time", async () => {
     await expect(post("sample-draft", { status: "published", title: "Unseen", tags: ["edge"] })).rejects.toThrow("new title, tags. Use edit_draft first");
     await published("yalniz", { locale: "tr" });

@@ -17,7 +17,7 @@ import {
 } from "~/lib/save-topic";
 import { isInTopic } from "~/lib/topics";
 import { addressOf, findPost, type PostAddress, toPostChange, type WantedChange } from "./post-changes.ts";
-import { whatReadersGet } from "./what-readers-get.ts";
+import { type Counterpart, whatReadersGet } from "./what-readers-get.ts";
 
 const LASTS_MINUTES = 60;
 
@@ -98,26 +98,45 @@ export function createProposals(db: D1Database, loadSaver: () => Promise<PostSav
   }
 
   /** The post with a translation key, other than one post. */
-  async function linkedTo(translationKey: string | null, id: number) {
+  async function linkedTo(translationKey: string | null, id: number): Promise<Counterpart | null> {
     if (!translationKey) return null;
     return db
       .prepare("SELECT locale || '/' || slug AS address, status FROM posts WHERE translation_key = ?1 AND id <> ?2")
       .bind(translationKey, id)
-      .first<{ address: string; status: Status }>();
+      .first<Counterpart>();
+  }
+
+  /**
+   * The address of the post that had a translation key when a previous copy of another post was kept. What a post was
+   * at that time is in its next previous copy, or in the post itself when it didn't change since.
+   */
+  async function linkedAt(copy: number, translationKey: string | null, id: number): Promise<string | null> {
+    if (!translationKey) return null;
+    return db
+      .prepare(
+        `SELECT p.locale || '/' || p.slug AS address FROM posts p
+          WHERE p.id <> ?1 AND ?2 = iif(
+            EXISTS (SELECT 1 FROM previous_copies c WHERE c.kind = 'post' AND c.subject = CAST(p.id AS TEXT) AND c.id > ?3),
+            (SELECT json_extract(c.body, '$.translationKey') FROM previous_copies c
+              WHERE c.kind = 'post' AND c.subject = CAST(p.id AS TEXT) AND c.id > ?3 ORDER BY c.id LIMIT 1),
+            p.translation_key)`,
+      )
+      .bind(id, translationKey, copy)
+      .first<string>("address");
   }
 
   /** How a post differs from what readers saw before it was taken back to draft. */
   async function sinceLastPublished(id: number, after: PostState, counterpart: string | null) {
-    const body = await db
+    const copy = await db
       .prepare(
-        `SELECT body FROM previous_copies
+        `SELECT id, body FROM previous_copies
           WHERE kind = 'post' AND subject = ?1 AND json_extract(body, '$.status') = 'published' ORDER BY id DESC LIMIT 1`,
       )
       .bind(String(id))
-      .first<string>("body");
-    if (!body) return "There is no copy of what readers last saw.";
-    const seen = JSON.parse(body) as PostState;
-    const from = (await linkedTo(seen.translationKey, id))?.address ?? null;
+      .first<Pick<Copy, "id" | "body">>();
+    if (!copy) return "There is no copy of what readers last saw.";
+    const seen = JSON.parse(copy.body) as PostState;
+    const from = await linkedAt(copy.id, seen.translationKey, id);
     return {
       ...fieldDifference(seen, after),
       ...(from === counterpart ? {} : { counterpart: { from, to: counterpart } }),
@@ -160,7 +179,7 @@ export function createProposals(db: D1Database, loadSaver: () => Promise<PostSav
       ? await db
           .prepare("SELECT locale || '/' || slug AS address, status FROM posts WHERE id = ?1")
           .bind(counterpart.id)
-          .first<{ address: string; status: Status }>()
+          .first<Counterpart>()
       : await linkedTo(after.translationKey, post.id);
     const difference = fieldDifference(before, after);
     if (before.translationKey !== after.translationKey) {

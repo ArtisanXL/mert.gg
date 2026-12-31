@@ -55,9 +55,9 @@ export async function handleMcp(
   const reads = ["GET", "HEAD"].includes(request.method);
   if (reads && isPicturePath(url.pathname)) return uncached(await services.pictures.serve(request));
   if (preview && reads) {
-    const page = await site(new Request(new URL(preview.path, url), request));
-    if (!(await isOutdated(services.db, preview))) return uncached(page);
-    await page.body?.cancel();
+    const response = await site(new Request(new URL(preview.path, url), request));
+    if (!(await isOutdated(services.db, preview))) return uncached(response);
+    await response.body?.cancel();
     return refuse(410, "The draft has changed since this preview was made. Ask Claude for a new one.");
   }
   if (url.pathname !== "/") {

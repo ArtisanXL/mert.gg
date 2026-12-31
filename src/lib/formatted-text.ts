@@ -1,5 +1,5 @@
 /** Reads what the formatted text of a post leads to and shows. */
-import { SITE } from "~/consts";
+import { BRAND, SITE } from "~/consts";
 import type { Locale } from "~/i18n";
 import { getPostUrl } from "./posts.ts";
 
@@ -10,18 +10,27 @@ export interface Address {
   url: URL | null;
 }
 
+export const isOnSite = ({ url }: Address): boolean => url?.host === BRAND;
+
 export interface ShownPicture extends Address {
   /** What readers get who can't see the picture. Null when there is none. */
   description: string | null;
 }
 
 /** Comments, scripts and styles are matched whole, so that nothing in them counts. So are tags, whatever their attributes say. */
-const PARTS = /<!--[\s\S]*?--!?>|<(script|style)\b[\s\S]*?<\/\1>|<(a|img)(?=[\s>])((?:"[^"]*"|[^">])*)>|<[a-z](?:"[^"]*"|[^">])*>/g;
+const PARTS = /<!--[\s\S]*?--!?>|<(script|style)\b[\s\S]*?<\/\1>|<(a|area|img|source|video)(?=[\s>])((?:"[^"]*"|[^">])*)>|<[a-z](?:"[^"]*"|[^">])*>/g;
 
 const decode = (value: string) => value.replace(/&#x([\da-f]+);/gi, (_, code: string) => String.fromCodePoint(parseInt(code, 16)));
 
 const attributesOf = (tag: string): Record<string, string | undefined> =>
   Object.fromEntries(Array.from(tag.matchAll(/\s([^\s=]+)="([^"]*)"/g), ([, name, value]) => [name!, decode(value!)]));
+
+/** The pictures that a tag shows, one of which the browser picks. */
+const sourcesOf = ({ src, srcset = "", poster }: Record<string, string | undefined>, tag: string): string[] => {
+  const candidates = Array.from(srcset.matchAll(/[^\s,]\S*[^\s,](?=[\s,]|$)(?:\s+[\d.]+[wxh])*/g), ([candidate]) => candidate.split(/\s/)[0]!);
+  const found = tag === "video" ? [poster] : tag === "img" ? [src, ...candidates] : candidates;
+  return [...new Set(found.filter((address) => address !== undefined))];
+};
 
 /**
  * The formatted text is read, not the Markdown, because every way to write a link or picture looks the same there:
@@ -31,10 +40,15 @@ export function readFormattedText(html: string, post: { locale: Locale; slug: st
   const links: Address[] = [];
   const pictures: ShownPicture[] = [];
   const toAddress = (written: string): Address => ({ written, url: URL.parse(written, SITE.url + getPostUrl(post)) });
-  for (const [, , tag, attributes = ""] of html.matchAll(PARTS)) {
-    const { href, src, alt } = attributesOf(attributes);
-    if (tag === "a" && href !== undefined) links.push(toAddress(href));
-    if (tag === "img" && src !== undefined) pictures.push({ ...toAddress(src), description: alt?.trim() || null });
+  for (const [, , tag, text = ""] of html.matchAll(PARTS)) {
+    if (!tag) continue;
+    const attributes = attributesOf(text);
+    if (tag === "a" || tag === "area") {
+      if (attributes.href !== undefined) links.push(toAddress(attributes.href));
+      continue;
+    }
+    const description = attributes.alt?.trim() || null;
+    pictures.push(...sourcesOf(attributes, tag).map((source) => ({ ...toAddress(source), description })));
   }
   return { links, pictures };
 }
