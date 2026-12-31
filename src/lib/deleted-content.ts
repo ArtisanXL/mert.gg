@@ -29,11 +29,11 @@ export async function listDeleted(db: D1Database): Promise<Deleted[]> {
   return results.map(toDeleted);
 }
 
-/** The deleted posts that have this in their text or as their share image, newest first. */
-export async function listDeletedPostsWith(db: D1Database, address: string): Promise<Deleted[]> {
+/** The deleted posts that have these words in their text or as their share image, newest first. */
+export async function listDeletedPostsWith(db: D1Database, words: string): Promise<Deleted[]> {
   const { results } = await db
     .prepare(`${DELETED} WHERE d.kind = 'post' AND instr(c.body, ?1) ORDER BY d.copy DESC`)
-    .bind(address)
+    .bind(words)
     .all<Row>();
   return results.map(toDeleted);
 }

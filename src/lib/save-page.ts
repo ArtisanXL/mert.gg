@@ -4,9 +4,9 @@ import about from "../../sample-content/pages/en/about.json";
 import colophon from "../../sample-content/pages/en/colophon.json";
 import cv from "../../sample-content/pages/en/cv.json";
 import home from "../../sample-content/pages/en/home.json";
-import { newIn, pictureProblem, picturesAreThereStatement, picturesInPage } from "./picture-use.ts";
+import { newIn, picturesAreThereStatement, picturesInPage } from "./picture-use.ts";
 import { saveKeepingCopy } from "./previous-copy.ts";
-import { SaveRefused } from "./save-post.ts";
+import { checkPictures, SaveRefused } from "./save-post.ts";
 
 /** The sample has every field that the site shows. */
 const SAMPLES = { home, about, cv, colophon };
@@ -107,14 +107,9 @@ export function planPage(before: PageState, texts: PageTexts): PageState {
   return { ...before, texts };
 }
 
-async function checkPictures(db: D1Database, addresses: string[]): Promise<void> {
-  const problem = await pictureProblem(db, addresses);
-  if (problem) throw new SaveRefused("invalid", problem);
-}
-
 /** The pictures that a page names after a change and not before. Refuses when one is not there. */
 export async function findNewPictures(db: D1Database, before: PageState, after: PageState): Promise<string[]> {
-  const pictures = newIn(picturesInPage(after.texts), picturesInPage(before.texts));
+  const pictures = newIn(picturesInPage(after), picturesInPage(before));
   await checkPictures(db, pictures);
   return pictures;
 }

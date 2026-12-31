@@ -1,5 +1,6 @@
 /** Deletes drafts and pictures after the owner's yes, and brings drafts back at once. */
 import { findDeleted, listDeleted, listDeletedPostsWith } from "~/lib/deleted-content";
+import { PICTURE_FOLDER } from "~/lib/picture-use";
 import type { Pictures } from "~/lib/pictures";
 import { type PostRef, type PostSaver, SaveRefused } from "~/lib/save-post";
 import { getPost } from "./content.ts";
@@ -35,7 +36,7 @@ export function createDeleting(db: D1Database, loadSaver: () => Promise<PostSave
 
   async function planPicture(address: string) {
     const picture = await pictures.findUnused(address);
-    const deletedPosts = await listDeletedPostsWith(db, address);
+    const deletedPosts = await listDeletedPostsWith(db, address.slice(PICTURE_FOLDER.length));
     const deletion: Deletion = { kind: "delete picture", picture: address };
     return {
       deletion,

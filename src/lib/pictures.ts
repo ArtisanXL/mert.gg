@@ -1,7 +1,7 @@
 /** Stores the pictures that posts and pages use, and shows them. The one way for a picture to get on the site. */
 import { SITE } from "~/consts";
 import { cleanWebp, pictureType, type StillWebp } from "./picture-files.ts";
-import { IS_USED, isPicturePath, PICTURE_FOLDER, type PictureUse, USE_JSON } from "./picture-use.ts";
+import { IS_USED, isPicturePath, noPicture, PICTURE_FOLDER, type PictureUse, USE_JSON } from "./picture-use.ts";
 import { SaveRefused } from "./save-post.ts";
 
 const MAX_WIDTH = 1600;
@@ -85,8 +85,6 @@ export type Pictures = ReturnType<typeof createPictures>;
 
 const refuse = (reason: string) => new SaveRefused("invalid", reason);
 const keyOf = (address: string) => address.slice(1);
-
-const noPicture = (address: string) => `There is no stored picture at "${address}". See list_pictures.`;
 
 const isUsed = ({ texts, shareImages, pages }: PictureUse) => texts.length + shareImages.length + pages.length > 0;
 
@@ -193,6 +191,16 @@ export function createPictures({ db, bucket, images }: PictureTools) {
     return toListed(row);
   }
 
+  /** D1 can save a change and still report an error. */
+  async function isGone(address: string): Promise<boolean> {
+    try {
+      return (await db.prepare("SELECT 1 AS found FROM pictures WHERE address = ?1").bind(address).first()) === null;
+    } catch (error) {
+      console.error(error);
+      return false;
+    }
+  }
+
   /** A picture that can be deleted: nothing uses it, or deleting it has begun. */
   async function findUnused(address: string): Promise<ListedPicture> {
     const picture = await find(address);
@@ -226,10 +234,10 @@ export function createPictures({ db, bucket, images }: PictureTools) {
       return { address, width, height };
     },
 
-    /** The stored pictures, newest first: all of them, or those that nothing uses. */
+    /** The stored pictures, newest first: all of them, or those that can be deleted. */
     async list({ unused = false } = {}): Promise<ListedPicture[]> {
       const { results } = await db
-        .prepare(`${LISTED} ${unused ? `WHERE NOT ${IS_USED}` : ""} ORDER BY created_at DESC, rowid DESC`)
+        .prepare(`${LISTED} ${unused ? `WHERE deleting_since IS NOT NULL OR NOT ${IS_USED}` : ""} ORDER BY created_at DESC, rowid DESC`)
         .all<ListedRow>();
       return results.map(toListed);
     },
@@ -264,7 +272,7 @@ export function createPictures({ db, bucket, images }: PictureTools) {
       if (file === "failed") return { file, pageCache: "not started", record: "not started" };
       if ((await clearPages()) === "failed") return { file, pageCache: "failed", record: "not started" };
       const record = await succeeds(() => db.batch([db.prepare("DELETE FROM pictures WHERE address = ?1").bind(address), ...alongside]));
-      return { file, pageCache: "done", record };
+      return { file, pageCache: "done", record: record === "done" || (await isGone(address)) ? "done" : "failed" };
     },
 
     /** The WebP file of a stored picture for Claude to look at, or a smaller copy when the file is too large for an answer. */

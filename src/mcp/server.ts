@@ -316,7 +316,7 @@ export function createServer({ db, loadSaver, pictures, fetchElsewhere, origin }
       title: "List pictures",
       description:
         "Lists the pictures stored on the site, newest first, with their address, width and height, the original file name if there was one, when they were stored, and where each is used, drafts included: in texts, as an own share image, and on pages. A picture marked beingDeleted can't be used any more: propose deleting it again to finish that. Drawn share images are not in it.",
-      inputSchema: z.strictObject({ unused: z.literal(true).optional().describe("Only pictures that nothing uses") }),
+      inputSchema: z.strictObject({ unused: z.literal(true).optional().describe("Only pictures that nothing uses, and those still being deleted") }),
       annotations: READS,
     },
     async (filter) => answer(await pictures.list(filter)),

@@ -748,6 +748,15 @@ describe("pictures", () => {
       await proposals.apply((await introOf(shows(address))).proposal);
     });
 
+    it("are found in a page however it writes them", async () => {
+      for (const written of ["../../pictures/made-up.png", "\n/pictures/made-up.png", `https://mert.gg${NOWHERE}`]) {
+        await expect(introOf(`<img alt="" src="${written}">`), written).rejects.toThrow("no stored picture at");
+      }
+      await expect(introOf(`One\n${NOWHERE}`)).rejects.toThrow("no stored picture at");
+      await expect(introOf(`<img srcset="/x.png 1x, ${NOWHERE} 2x">`)).rejects.toThrow("no stored picture at");
+      await introOf(`See ${await store()}.`);
+    });
+
     it("on other sites are not ours to check", async () => {
       await draftWith("new", { markdown: shows(`https://example.com${NOWHERE}`), image: `https://example.com${NOWHERE}` });
       await proposals.apply((await introOf(shows(`https://example.com${NOWHERE}`))).proposal);
@@ -758,7 +767,6 @@ describe("pictures", () => {
         throw new Error("no");
       };
       vi.spyOn(console, "error").mockImplementation(() => {});
-      const deletes = (address: string) => async () => proposals.apply((await propose(address)).proposal);
       const draft = await draftWith("mine", {});
       const saves: Record<string, (address: string) => Promise<unknown>> = {
         create: (address) => draftWith("new", { markdown: shows(address) }),
@@ -773,7 +781,7 @@ describe("pictures", () => {
       }
       const address = await store();
       const { proposal } = await introOf(shows(address));
-      await deletes(address)();
+      await proposals.apply((await propose(address)).proposal);
       await expect(proposals.apply(proposal)).rejects.toThrow("is being deleted");
       await expect(introOf(shows(address))).rejects.toThrow("is being deleted");
     });
@@ -835,6 +843,8 @@ describe("pictures", () => {
         "en/as-image \\(share image\\)": (address) => draftWith("as-image", { image: address }),
         "en/readable \\(text\\)": async (address) =>
           saver.change(await draftWith("readable", { markdown: shows(address) }), { status: "published" }, { revised: false }),
+        "en/no-slash \\(share image\\)": (address) => draftWith("no-slash", { image: address.slice(1) }),
+        "en/roundabout \\(text\\)": (address) => draftWith("roundabout", { markdown: shows(address.replace("/pictures/", "/pictures/./")) }),
         "en/about \\(page\\)": async (address) => proposals.apply((await introOf(shows(address))).proposal),
       };
       for (const [where, use] of Object.entries(uses)) {
@@ -847,7 +857,7 @@ describe("pictures", () => {
         await expect(proposals.apply(early.proposal), where).rejects.toThrow(new RegExp(where));
         expect((await listed(address))!.beingDeleted, where).toBeUndefined();
       }
-      expect(stored.files.size).toBe(4);
+      expect(stored.files.size).toBe(Object.keys(uses).length);
     });
 
     it("names a step that failed, and goes on with the same proposal or a new one", async () => {
@@ -868,6 +878,23 @@ describe("pictures", () => {
       }
     });
 
+    it("is done when the last step was saved but reported an error", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const address = await store();
+      const { proposal } = await propose(address);
+      clearPages.mockImplementationOnce(async () => {
+        const real = db.batch.bind(db);
+        db.batch = (async (statements: D1PreparedStatement[]) => {
+          db.batch = real;
+          await real(statements);
+          throw new Error("Network connection lost.");
+        }) as typeof db.batch;
+      });
+      const applied = await proposals.apply(proposal);
+      expect(applied).toMatchObject({ record: "done" });
+      expect(applied).not.toHaveProperty("next");
+    });
+
     it("goes on when the picture was named by a return after it began", async () => {
       vi.spyOn(console, "error").mockImplementation(() => {});
       const address = await store();
@@ -879,6 +906,7 @@ describe("pictures", () => {
       const [copy] = await proposals.copiesOfPost({ locale: "en", slug: "mine" });
       expect(await deleting.list()).toEqual([]);
       await proposals.apply((await proposals.returnTo(copy!.copy, rewrite)).proposal);
+      expect(await pictures.list({ unused: true })).toMatchObject([{ address, beingDeleted: true }]);
       expect(await proposals.apply(proposal)).toMatchObject({ record: "done" });
     });
 

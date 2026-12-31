@@ -81,6 +81,11 @@ export class SaveRefused extends Error {
   }
 }
 
+export async function checkPictures(db: D1Database, addresses: string[]): Promise<void> {
+  const problem = await pictureProblem(db, addresses);
+  if (problem) throw new SaveRefused("invalid", problem);
+}
+
 /** A post as it is, or as it would be after a change. */
 export interface PostState extends PostFields {
   locale: Locale;
@@ -226,11 +231,6 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
     );
   }
 
-  async function checkPictures(addresses: string[]): Promise<void> {
-    const problem = await pictureProblem(db, addresses);
-    if (problem) throw new SaveRefused("invalid", problem);
-  }
-
   /** D1 doesn't say which of several new posts was refused. */
   async function takenAddress(posts: { locale: Locale; slug: string }[]): Promise<string> {
     const { results } = await db
@@ -317,7 +317,7 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
     await checkAddress(locale, post.slug);
     const { html } = await render(post.markdown);
     const pictures = picturesInPost({ ...post, locale, html });
-    await checkPictures(pictures);
+    await checkPictures(db, pictures);
     return {
       locale,
       slug: post.slug,
@@ -347,7 +347,7 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
       .catch(async (error) => {
         for (const { locale, slug, pictures } of prepared) {
           await checkAddress(locale, slug);
-          await checkPictures(pictures);
+          await checkPictures(db, pictures);
         }
         throw refusal(error, { changed: "The counterpart", taken: await takenAddress(prepared) });
       });
@@ -394,7 +394,7 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
     const rendered = await render(post.markdown);
     const pictures = picturesInPost({ ...post, locale, html: rendered.html });
     const newPictures = isReturn ? [] : newIn(pictures, picturesInPost({ ...before, html: row.html }));
-    await checkPictures(newPictures);
+    await checkPictures(db, newPictures);
 
     const time = now().toISOString();
     const firstTime = status === "published" && !before.firstPublishedAt;
@@ -476,7 +476,7 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
         ])
         .catch(async (error) => {
           if (post.slug !== before.slug) await checkAddress(locale, post.slug);
-          await checkPictures(newPictures);
+          await checkPictures(db, newPictures);
           throw refusal(error, {
             changed: counterpart ? `${address} or its counterpart` : address,
             taken: `${locale}/${post.slug}`,

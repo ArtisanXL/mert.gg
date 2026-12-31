@@ -31,8 +31,7 @@ type Stored =
   | { kind: "post"; post: PostRef; change: PostChange; revised: boolean; counterpart?: PostRef; isReturn?: boolean }
   /** The new content, with the revision it was made from. */
   | { kind: "tag"; tag: TagState }
-  /** A return has no `newPictures`, because it may name pictures that are gone. */
-  | { kind: "page"; page: PageState; newPictures?: string[] }
+  | { kind: "page"; page: PageState; newPictures: string[]; isReturn?: boolean }
   | { kind: "topic"; topic: TopicState }
   | { kind: "new topic"; topic: NewTopic }
   | { kind: "topic order"; before: string[]; after: string[] }
@@ -241,17 +240,17 @@ export function createProposals(db: D1Database, loadSaver: () => Promise<PostSav
 
   async function proposePage(before: PageState, texts: PageTexts, { isReturn }: { isReturn: boolean }) {
     const after = planPage(before, texts);
-    const newPictures = isReturn ? undefined : await findNewPictures(db, before, after);
+    const newPictures = isReturn ? [] : await findNewPictures(db, before, after);
     const lines = (text: unknown) => JSON.stringify(text, null, 2);
     const difference = Object.fromEntries(
       LOCALES.filter((locale) => !same(before.texts[locale], after.texts[locale]))
         .map((locale) => [locale, textDifference(lines(before.texts[locale]), lines(after.texts[locale]))]),
     );
     return {
-      ...(await store({ kind: "page", page: after, newPictures })),
+      ...(await store({ kind: "page", page: after, newPictures, isReturn })),
       page: before.slug,
       difference,
-      ...(isReturn ? gone(await missingPictures(db, picturesInPage(after.texts))) : {}),
+      ...(isReturn ? gone(await missingPictures(db, picturesInPage(after))) : {}),
     };
   }
 
@@ -465,11 +464,11 @@ export function createProposals(db: D1Database, loadSaver: () => Promise<PostSav
         return { kind: "tag", tag: change.tag.slug, ...(await saver.tagRenamed(change.tag.id)) };
       }
       if (change.kind === "page") {
-        const { page, newPictures } = change;
-        await savePage(db, page, { newPictures: newPictures ?? [], alongside });
+        const { page, newPictures, isReturn } = change;
+        await savePage(db, page, { newPictures, alongside });
         return {
           kind: "page", page: page.slug, pageCache: await saver.clearPages(),
-          ...(newPictures ? {} : gone(await missingPictures(db, picturesInPage(page.texts)))),
+          ...(isReturn ? gone(await missingPictures(db, picturesInPage(page))) : {}),
         };
       }
       if (change.kind === "topic order") {
