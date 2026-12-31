@@ -29,6 +29,15 @@ export async function listDeleted(db: D1Database): Promise<Deleted[]> {
   return results.map(toDeleted);
 }
 
+/** The deleted posts that have this in their text or as their share image, newest first. */
+export async function listDeletedPostsWith(db: D1Database, address: string): Promise<Deleted[]> {
+  const { results } = await db
+    .prepare(`${DELETED} WHERE d.kind = 'post' AND instr(c.body, ?1) ORDER BY d.copy DESC`)
+    .bind(address)
+    .all<Row>();
+  return results.map(toDeleted);
+}
+
 /** What was deleted with this as its last copy. */
 export async function findDeleted(db: D1Database, copy: number): Promise<Deleted | undefined> {
   const row = await db.prepare(`${DELETED} WHERE d.copy = ?1`).bind(copy).first<Row>();

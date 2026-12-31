@@ -1,6 +1,7 @@
 /** Entry point of the Worker: the MCP server on its own hostname, the site on every other. */
 import astro from "@astrojs/cloudflare/entrypoints/server";
-import { createPictures, isPicturePath } from "./lib/pictures.ts";
+import { isPicturePath } from "./lib/picture-use.ts";
+import { createPictures } from "./lib/pictures.ts";
 import { isMcpHost } from "./mcp/host.ts";
 
 export default {

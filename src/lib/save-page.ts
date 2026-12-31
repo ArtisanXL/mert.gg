@@ -4,6 +4,7 @@ import about from "../../sample-content/pages/en/about.json";
 import colophon from "../../sample-content/pages/en/colophon.json";
 import cv from "../../sample-content/pages/en/cv.json";
 import home from "../../sample-content/pages/en/home.json";
+import { newIn, pictureProblem, picturesAreThereStatement, picturesInPage } from "./picture-use.ts";
 import { saveKeepingCopy } from "./previous-copy.ts";
 import { SaveRefused } from "./save-post.ts";
 
@@ -106,8 +107,28 @@ export function planPage(before: PageState, texts: PageTexts): PageState {
   return { ...before, texts };
 }
 
-/** Saves a page, or stops when it was changed since `page` was read. `alongside` is saved with it, or not at all. */
-export const savePage = (db: D1Database, { slug, texts, revisions }: PageState, alongside: D1PreparedStatement[] = []) =>
+async function checkPictures(db: D1Database, addresses: string[]): Promise<void> {
+  const problem = await pictureProblem(db, addresses);
+  if (problem) throw new SaveRefused("invalid", problem);
+}
+
+/** The pictures that a page names after a change and not before. Refuses when one is not there. */
+export async function findNewPictures(db: D1Database, before: PageState, after: PageState): Promise<string[]> {
+  const pictures = newIn(picturesInPage(after.texts), picturesInPage(before.texts));
+  await checkPictures(db, pictures);
+  return pictures;
+}
+
+/**
+ * Saves a page, or stops when it was changed since `page` was read.
+ *
+ * `newPictures` have to be there. `alongside` is saved with it, or not at all.
+ */
+export const savePage = (
+  db: D1Database,
+  { slug, texts, revisions }: PageState,
+  { newPictures, alongside }: { newPictures: string[]; alongside: D1PreparedStatement[] },
+) =>
   saveKeepingCopy(
     db,
     {
@@ -126,6 +147,10 @@ export const savePage = (db: D1Database, { slug, texts, revisions }: PageState, 
           )
           .bind(slug, locale, JSON.stringify(texts[locale])),
       ),
+      picturesAreThereStatement(db, newPictures),
       ...alongside,
     ],
-  );
+  ).catch(async (error: unknown) => {
+    await checkPictures(db, newPictures);
+    throw error;
+  });

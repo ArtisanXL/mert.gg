@@ -55,6 +55,8 @@ The site shows drafts to any request on the MCP hostname, so `src/mcp/index.ts` 
 
 Pictures get on the site only through `src/lib/pictures.ts`. It makes them a small, still WebP without metadata and gives them a random address. `fetch_picture` stores one at once, without a proposal, because no reader sees it before a post uses it.
 
+A post or page can newly name only a picture that is stored, checked in the batch that saves it (`src/lib/picture-use.ts`). A return or a bring back may name one that is gone, and lists it. Deleting a picture marks its row, then removes the file, clears the cache and removes the row, so a deletion that failed halfway can go on.
+
 Pages are cached for five minutes. A change through the MCP server clears that cache, so it shows at once.
 
 ## Agent skills

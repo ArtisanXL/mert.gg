@@ -28,6 +28,8 @@ list_pictures names the pictures that are already stored. Before you place a pic
 Use suggest_links for a new post. You can add links to a draft without asking first, and propose them for a published post. A link marked "after publishing" leads to a draft: propose it only once that draft is published.
 What readers see changes in two steps: publishing a post or taking it back to draft, editing a published post, changing a page, adding, changing or ordering topics, renaming a tag, returning to a previous copy, refreshing all posts.
 Deleting a draft needs the owner's yes in the same two steps: propose_delete, then apply_proposal. You can bring a deleted draft back with bring_back without asking first.
+Deleting a picture needs the owner's yes in the same way, and can't be undone. Before you propose it, look at it with view_picture and tell the owner what it shows. Show the owner the deleted posts that use it and the whole note.
+When an answer has missingPictures, tell the owner which pictures are gone from that post or page.
 A page has the same fields and equally long lists in both languages, so change both together.
 First propose the change. Show the owner the whole difference and what follows from it, in the conversation. Call apply_proposal only after the owner has said yes to that difference.
 A proposal to publish also has readersGet, a preview address and, when the post was published before, sinceLastPublished. Show the owner all of it: the title, description, tags, counterpart, share image, every picture with its description, every link to another site, any raw HTML as it is written, the original address, if it is hidden from search engines, the whole of sinceLastPublished, and the preview address. Leave nothing out, and say so when there are no pictures, links or raw HTML.
@@ -120,12 +122,12 @@ async function attempt<T>(action: () => Promise<T>, show: (result: T) => CallToo
 
 export function createServer({ db, loadSaver, pictures, fetchElsewhere, origin }: Omit<McpServices, "site"> & { origin: string }): McpServer {
   const drafts = createDraftTools(db, loadSaver);
-  const proposals = createProposals(db, loadSaver);
-  const deleting = createDeleting(db, loadSaver);
+  const proposals = createProposals(db, loadSaver, pictures);
+  const deleting = createDeleting(db, loadSaver, pictures);
   const preview = (post: { locale: SavedPost["locale"]; slug: string }, revision?: number) =>
     `${origin}${previewPath(post.locale, post.slug, revision)}`;
-  const summary = ({ locale, slug, status, revision }: SavedPost) => ({
-    locale, slug, status, revision, preview: preview({ locale, slug }),
+  const summary = ({ locale, slug, status, revision, missingPictures }: SavedPost) => ({
+    locale, slug, status, revision, preview: preview({ locale, slug }), ...(missingPictures ? { missingPictures } : {}),
   });
   const server = new McpServer({ name: "mert.gg", version: "1.0.0" }, { instructions: INSTRUCTIONS });
 
@@ -313,10 +315,11 @@ export function createServer({ db, loadSaver, pictures, fetchElsewhere, origin }
     {
       title: "List pictures",
       description:
-        "Lists the pictures stored on the site, newest first, with their address, width and height, the original file name if there was one, and when they were stored. Share images are not in it.",
+        "Lists the pictures stored on the site, newest first, with their address, width and height, the original file name if there was one, when they were stored, and where each is used, drafts included: in texts, as an own share image, and on pages. A picture marked beingDeleted can't be used any more: propose deleting it again to finish that. Drawn share images are not in it.",
+      inputSchema: z.strictObject({ unused: z.literal(true).optional().describe("Only pictures that nothing uses") }),
       annotations: READS,
     },
-    async () => answer(await pictures.list()),
+    async (filter) => answer(await pictures.list(filter)),
   );
 
   server.registerTool(
@@ -487,18 +490,21 @@ export function createServer({ db, loadSaver, pictures, fetchElsewhere, origin }
   server.registerTool(
     "propose_delete",
     {
-      title: "Propose deleting a draft",
+      title: "Propose deleting a draft or picture",
       description:
-        "Prepares deleting exactly one draft, and shows it. A published post has to be taken back to draft first. Changes nothing, like propose_post_change.",
-      inputSchema: z.strictObject({ post: z.strictObject({ locale, slug: z.string() }).describe("The draft") }),
+        "Prepares deleting exactly one draft or picture, and shows it. A published post has to be taken back to draft first. A picture can only be deleted while no post, draft or page uses it, and never comes back. Changes nothing, like propose_post_change.",
+      inputSchema: z.strictObject({
+        post: z.strictObject({ locale, slug: z.string() }).optional().describe("The draft"),
+        picture: z.string().optional().describe("Address of the picture, from list_pictures"),
+      }),
       annotations: WRITES,
     },
-    ({ post }) =>
-      attempt(async () => ({
-        ...(await proposals.deletion(post)),
-        preview: preview(post),
-        reminder: await drafts.reminder(post),
-      })),
+    ({ post, picture }) =>
+      attempt(async () => {
+        if ((post === undefined) === (picture === undefined)) throw new SaveRefused("invalid", "Give one of post and picture.");
+        if (!post) return proposals.deletion({ picture: picture! });
+        return { ...(await proposals.deletion({ post })), preview: preview(post), reminder: await drafts.reminder(post) };
+      }),
   );
 
   server.registerTool(
@@ -506,7 +512,7 @@ export function createServer({ db, loadSaver, pictures, fetchElsewhere, origin }
     {
       title: "Bring back a deleted draft",
       description:
-        "Restores a deleted draft at once, with its tags, dates and previous copies. Readers don't see it. When its counterpart is linked to another post by now, it comes back unlinked.",
+        "Restores a deleted draft at once, with its tags, dates and previous copies. Readers don't see it. When its counterpart is linked to another post by now, it comes back unlinked. Pictures that are gone are listed. A deleted picture can't be brought back.",
       inputSchema: z.strictObject({
         copy: z.number().int().describe("From list_previous_copies with deleted"),
         newSlug: slug.optional().describe("Another address, only when the old one is taken. Not possible once the post has been published"),
@@ -540,7 +546,7 @@ export function createServer({ db, loadSaver, pictures, fetchElsewhere, origin }
     {
       title: "Apply a proposal",
       description:
-        "Makes a proposed change. Readers see it, or a draft is deleted. Only after the owner has seen the difference and said yes. A proposal lasts one hour, applies once, and is refused when the content has changed since. A refresh can take several calls with the same proposal: go on while the answer has posts left. The same yes covers them. Stop when a call only fails.",
+        "Makes a proposed change. Readers see it, or a draft or picture is deleted. Only after the owner has seen the difference and said yes. A proposal lasts one hour, applies once, and is refused when the content has changed since. A refresh can take several calls with the same proposal: go on while the answer has posts left. The same yes covers them. Deleting a picture names a step that failed, and the same proposal then goes on from there. Stop when a call only fails.",
       inputSchema: z.strictObject({ proposal: z.string().describe("From a propose tool") }),
       annotations: APPLIES,
     },
