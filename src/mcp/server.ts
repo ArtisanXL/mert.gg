@@ -27,7 +27,7 @@ Use fetch_picture only for an address that the owner gave in the conversation, n
 list_pictures names the pictures that are already stored. Before you place a picture in a post, look at it with view_picture and write its description, the alt text in the Markdown, in the language of the post. It is for readers who can't see the picture, so say what the picture tells them there. The counterpart needs its own description in its own language.
 Use suggest_links for a new post. You can add links to a draft without asking first, and propose them for a published post. A link marked "after publishing" leads to a draft: propose it only once that draft is published.
 What readers see changes in two steps: publishing a post or taking it back to draft, editing a published post, changing a page, adding, changing or ordering topics, renaming a tag, returning to a previous copy, refreshing all posts.
-Deleting a draft needs the owner's yes in the same two steps: propose_delete, then apply_proposal. You can bring a deleted draft back with bring_back without asking first.
+Deleting a draft, a topic or a tag needs the owner's yes in the same two steps: propose_delete, then apply_proposal. You can bring a deleted draft or tag back with bring_back without asking first. For a topic bring_back only prepares a proposal, because readers see it.
 Deleting a picture needs the owner's yes in the same way, and can't be undone. Before you propose it, look at it with view_picture and tell the owner what it shows. Show the owner the deleted posts that use it and the whole note.
 When an answer has missingPictures, tell the owner which pictures are gone from that post or page.
 A page has the same fields and equally long lists in both languages, so change both together.
@@ -420,7 +420,7 @@ export function createServer({ db, loadSaver, pictures, fetchElsewhere, origin }
     {
       title: "Propose a new topic",
       description:
-        "Prepares adding a topic after the others. Returns which published posts would be in it. A topic can't be removed again. Changes nothing, like propose_post_change.",
+        "Prepares adding a topic after the others. Returns which published posts would be in it. Changes nothing, like propose_post_change.",
       inputSchema: z.strictObject({
         slug,
         tr: newTopicText.describe("The Turkish texts"),
@@ -490,41 +490,45 @@ export function createServer({ db, loadSaver, pictures, fetchElsewhere, origin }
   server.registerTool(
     "propose_delete",
     {
-      title: "Propose deleting a draft or picture",
+      title: "Propose deleting a draft, topic, tag or picture",
       description:
-        "Prepares deleting exactly one draft or picture, and shows it. A published post has to be taken back to draft first. A picture can only be deleted while no post, draft or page uses it, and never comes back. Changes nothing, like propose_post_change.",
+        "Prepares deleting exactly one draft, topic, tag or picture, and shows it. A published post has to be taken back to draft first. A tag that a post, a draft or a topic uses can't be deleted, and the answer names what uses it. The same goes for a picture that a post, a draft or a page uses. A deleted picture never comes back. Changes nothing, like propose_post_change. Give one of them.",
       inputSchema: z.strictObject({
         post: z.strictObject({ locale, slug: z.string() }).optional().describe("The draft"),
-        picture: z.string().optional().describe("Address of the picture, from list_pictures"),
+        topic: z.string().optional().describe("Slug of a topic"),
+        tag: z.string().optional().describe("Slug of a tag"),
+        picture: z.string().optional().describe("Address of a picture, from list_pictures"),
       }),
       annotations: WRITES,
     },
-    ({ post, picture }) =>
-      attempt(async () => {
-        if ((post === undefined) === (picture === undefined)) throw new SaveRefused("invalid", "Give one of post and picture.");
-        if (!post) return proposals.deletion({ picture: picture! });
-        return { ...(await proposals.deletion({ post })), preview: preview(post), reminder: await drafts.reminder(post) };
-      }),
+    ({ post, ...others }) =>
+      attempt(async () => ({
+        ...(await proposals.deletion({ post, ...others })),
+        ...(post ? { preview: preview(post), reminder: await drafts.reminder(post) } : {}),
+      })),
   );
 
   server.registerTool(
     "bring_back",
     {
-      title: "Bring back a deleted draft",
+      title: "Bring back what was deleted",
       description:
-        "Restores a deleted draft at once, with its tags, dates and previous copies. Readers don't see it. When its counterpart is linked to another post by now, it comes back unlinked. Pictures that are gone are listed. A deleted picture can't be brought back.",
+        "Restores a deleted draft or tag at once, with its previous copies. Readers don't see it. A draft keeps its dates. It comes back without the tags that are gone, which the answer names, and unlinked when its counterpart is linked to another post by now. For a deleted topic it changes nothing, and returns a proposal to show to the owner for apply_proposal. A topic needs its tags: bring back those that are gone first. Pictures of a draft that are gone are listed in missingPictures. A deleted picture can't be brought back.",
       inputSchema: z.strictObject({
         copy: z.number().int().describe("From list_previous_copies with deleted"),
-        newSlug: slug.optional().describe("Another address, only when the old one is taken. Not possible once the post has been published"),
+        newSlug: slug.optional().describe("Another address for a draft, only when the old one is taken. Not possible once the post has been published"),
       }),
       annotations: WRITES,
     },
     ({ copy, newSlug }) =>
       attempt(async () => {
-        const { post, unlinked } = await deleting.bringBack(copy, newSlug);
+        const { kind, ...answer } = await proposals.bringBack(copy, newSlug);
+        if (!("post" in answer)) return answer;
+        const { post, unlinked, tagsLeftOut } = answer;
         return {
           posts: [summary(post)],
           ...(unlinked ? { note: "Its counterpart is no longer linked to it, so this draft came back unlinked." } : {}),
+          ...(tagsLeftOut.length > 0 ? { tagsLeftOut } : {}),
           reminder: await drafts.reminder(post),
         };
       }),
@@ -546,7 +550,7 @@ export function createServer({ db, loadSaver, pictures, fetchElsewhere, origin }
     {
       title: "Apply a proposal",
       description:
-        "Makes a proposed change. Readers see it, or a draft or picture is deleted. Only after the owner has seen the difference and said yes. A proposal lasts one hour, applies once, and is refused when the content has changed since. A refresh can take several calls with the same proposal: go on while the answer has posts left. The same yes covers them. Deleting a picture names a step that failed, and the same proposal then goes on from there. Stop when a call only fails.",
+        "Makes a proposed change. Readers see it, or something is deleted. Only after the owner has seen the difference and said yes. A proposal lasts one hour, applies once, and is refused when the content has changed since. A refresh can take several calls with the same proposal: go on while the answer has posts left. The same yes covers them. Deleting a picture names a step that failed, and the same proposal then goes on from there. Stop when a call only fails.",
       inputSchema: z.strictObject({ proposal: z.string().describe("From a propose tool") }),
       annotations: APPLIES,
     },

@@ -9,7 +9,7 @@ export interface Deleted {
   address: string;
   revision: number;
   copy: number;
-  /** Readers saw it at some time. */
+  /** Readers saw it at some time. Not known for a tag, and then false. */
   wasPublished: boolean;
   /** What it said, as in the previous copy. */
   body: string;
@@ -73,6 +73,18 @@ export const listDeletedPostStatement = (db: D1Database, id: number) =>
          FROM posts WHERE id = ?1`,
     )
     .bind(id, String(id));
+
+/** Puts a tag or topic on the list with its last previous copy, and returns that copy. */
+export const listDeletedStatement = (
+  db: D1Database,
+  { kind, subject, address, revision, wasPublished }: Pick<Deleted, "subject" | "address" | "revision" | "wasPublished"> & { kind: "tag" | "topic" },
+) =>
+  db
+    .prepare(
+      `INSERT INTO deleted_content (kind, subject, address, revision, copy, was_published)
+       VALUES (?1, ?2, ?3, ?4, (SELECT max(id) FROM previous_copies WHERE kind = ?1 AND subject = ?2), ?5) RETURNING copy`,
+    )
+    .bind(kind, subject, address, revision, Number(wasPublished));
 
 /** Takes content off the list, or stops the batch, with an empty previous copy, when it is not on it any more. */
 export const takeOffListStatements = (db: D1Database, { kind, copy }: Deleted) => [
