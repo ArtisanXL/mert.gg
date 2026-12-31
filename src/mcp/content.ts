@@ -1,7 +1,6 @@
 /** What the MCP tools read from D1. Unlike `src/lib/store.ts`, this includes drafts and both languages. */
 import type { Locale } from "~/i18n";
-
-export type Status = "draft" | "published";
+import type { Status } from "~/lib/save-post";
 
 interface PostRow {
   locale: Locale;
@@ -68,11 +67,11 @@ export async function listPosts(db: D1Database, filter: { locale?: Locale; statu
 export const getCounterpart = (db: D1Database, locale: Locale, slug: string) =>
   db
     .prepare(
-      `SELECT c.locale, c.slug, c.status FROM posts p JOIN posts c ON c.translation_key = p.translation_key AND c.locale <> p.locale
+      `SELECT c.locale, c.slug, c.status, c.revision FROM posts p JOIN posts c ON c.translation_key = p.translation_key AND c.locale <> p.locale
         WHERE p.locale = ? AND p.slug = ?`,
     )
     .bind(locale, slug)
-    .first<{ locale: Locale; slug: string; status: Status }>();
+    .first<{ locale: Locale; slug: string; status: Status; revision: number }>();
 
 export async function getPost(db: D1Database, locale: Locale, slug: string) {
   const row = await db

@@ -43,16 +43,23 @@ interface TopicRow {
 
 const labelColumn: Record<Locale, string> = { tr: "label_tr", en: "label_en" };
 
-/** A draft that was never published is dated `?2`: publishing it sets the date. */
-const postsSql = (locale: Locale, shown: string) => `
+const PUBLISHED = { condition: "p.status = 'published'", date: "p.published_at" };
+
+/** One draft among the published posts. When it was never published it is dated `?3`: publishing it sets the date. */
+const WITH_DRAFT = {
+  condition: "(p.status = 'published' OR p.slug = ?2)",
+  date: "iif(p.status = 'draft' AND p.first_published_at IS NULL, ?3, p.published_at)",
+};
+
+const postsSql = (locale: Locale, { condition, date }: typeof PUBLISHED) => `
   SELECT p.id, p.locale, p.slug, p.title, p.description, p.translation_key,
          p.canonical_url, p.image, p.is_featured, p.noindex, p.word_count,
-         iif(p.status = 'draft' AND p.first_published_at IS NULL, ?2, p.published_at) AS shown_at, p.revised_at,
+         ${date} AS shown_at, p.revised_at,
          (SELECT json_group_array(json_object('slug', t.slug, 'label', t.${labelColumn[locale]}) ORDER BY pt.position)
             FROM post_tags pt JOIN tags t ON t.id = pt.tag_id
            WHERE pt.post_id = p.id) AS tags
     FROM posts p
-   WHERE p.locale = ?1 AND ${shown}
+   WHERE p.locale = ?1 AND ${condition}
    ORDER BY shown_at DESC, p.slug`;
 
 function toPost(row: PostRow): Post {
@@ -89,15 +96,15 @@ export function createStore(db: D1Database) {
     /** Published posts, newest first. */
     posts: (locale: Locale): Promise<Post[]> =>
       once(`posts:${locale}`, async () => {
-        const { results } = await db.prepare(postsSql(locale, "p.status = 'published'")).bind(locale, null).all<PostRow>();
+        const { results } = await db.prepare(postsSql(locale, PUBLISHED)).bind(locale).all<PostRow>();
         return results.map(toPost);
       }),
 
     /** Only for the preview: the published posts and one more, where it would be if it was published now. */
     postsWithDraft: async (locale: Locale, slug: string, now = new Date()): Promise<Post[]> => {
       const { results } = await db
-        .prepare(postsSql(locale, "(p.status = 'published' OR p.slug = ?3)"))
-        .bind(locale, now.toISOString(), slug)
+        .prepare(postsSql(locale, WITH_DRAFT))
+        .bind(locale, slug, now.toISOString())
         .all<PostRow>();
       return results.map(toPost);
     },

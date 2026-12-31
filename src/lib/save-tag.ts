@@ -17,6 +17,6 @@ export async function addTag(db: D1Database, { slug, tr, en }: NewTag): Promise<
     .prepare("INSERT INTO tags (slug, label_tr, label_en) VALUES (?1, ?2, ?3) ON CONFLICT (slug) DO NOTHING RETURNING slug")
     .bind(tag.slug, tag.tr, tag.en)
     .first();
-  if (!added) throw new SaveRefused("address taken", `There is already a tag ${slug}. See list_tags.`);
+  if (!added) throw new SaveRefused("invalid", `There is already a tag ${slug}. See list_tags.`);
   return tag;
 }

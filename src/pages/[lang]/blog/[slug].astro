@@ -2,15 +2,14 @@
 import PostLayout from "~/layouts/PostLayout.astro";
 import { isLocale, otherLocale } from "~/i18n";
 import { counterpartSlug } from "~/lib/posts";
-import { isMcpHost } from "~/mcp/host";
+import { postsAt } from "~/mcp/preview";
 
 const { lang: locale, slug } = Astro.params;
 if (!isLocale(locale) || !slug) return new Response(null, { status: 404 });
 
 const { store } = Astro.locals;
-const isPreview = isMcpHost(new URL(Astro.request.url).hostname, import.meta.env.DEV);
 const [posts, otherPosts] = await Promise.all([
-  isPreview ? store.postsWithDraft(locale, slug) : store.posts(locale),
+  postsAt(store, { url: Astro.request.url, locale, slug, dev: import.meta.env.DEV }),
   store.posts(otherLocale(locale)),
 ]);
 const index = posts.findIndex((p) => p.slug === slug);

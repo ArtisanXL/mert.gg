@@ -196,6 +196,7 @@ describe("writing drafts", () => {
     expect(alone.reminder).toContain("tr");
     const { value } = await use("create_draft", { tr, counterpart: "cold-start" });
     expect(value.posts).toHaveLength(1);
+    expect(value.reminder).toContain("en/cold-start (draft, revision 2)");
     expect((await read("en", "cold-start")).counterpart).toMatchObject({ slug: "soguk-baslangic" });
     expect((await use("create_draft", {})).isError).toBe(true);
     expect((await use("create_draft", { tr, en, counterpart: "cold-start" })).isError).toBe(true);
@@ -218,7 +219,7 @@ describe("writing drafts", () => {
   it("edits only what is named, and reminds about the counterpart", async () => {
     await use("create_draft", { tr, en });
     const { value } = await use("edit_draft", { locale: "en", slug: "cold-start", revision: 1, changes: { title: "Warm start" } });
-    expect(value).toMatchObject({ posts: [{ slug: "cold-start", revision: 2 }], reminder: expect.stringContaining("tr/soguk-baslangic") });
+    expect(value).toMatchObject({ posts: [{ slug: "cold-start", revision: 2 }], reminder: expect.stringContaining("tr/soguk-baslangic (draft, revision 1)") });
     expect(await read("en", "cold-start")).toMatchObject({ title: "Warm start", markdown: "First words" });
   });
 

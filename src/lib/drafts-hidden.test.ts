@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { GET as feed } from "../pages/[lang]/rss.xml.ts";
 import { GET as llms } from "../pages/llms.txt.ts";
 import { GET as sitemap } from "../pages/sitemap-0.xml.ts";
+import { postsAt } from "../mcp/preview.ts";
 import { createPostSaver } from "./save-post.ts";
 import { createStore, type Store } from "./store.ts";
 import { sampleDatabase } from "./test-database.ts";
@@ -19,9 +20,9 @@ beforeAll(async () => {
   });
   await db.prepare("INSERT INTO tags (slug, label_tr, label_en) VALUES ('secret-tag', 'secret-tag', 'secret-tag')").all();
   for (const locale of ["tr", "en"] as const) {
-    await saver.createDraft(locale, {
+    await saver.createDrafts([{ locale, draft: {
       slug: "secret-post", title: "secret-post", description: "secret-post", markdown: "secret-post", tags: ["edge", "secret-tag"], featured: true,
-    });
+    } }]);
   }
   store = createStore(db);
 });
@@ -46,6 +47,15 @@ describe("a draft", () => {
       expect(text, name).toMatch(/sample-post|ornek-yazi/);
       expect(text, name).not.toContain("secret");
     }
+  });
+
+  it("has no page on any hostname but the MCP one", async () => {
+    const slugs = async (origin: string) =>
+      (await postsAt(store, { url: `${origin}/en/blog/secret-post/`, locale: "en", slug: "secret-post", dev: false })).map(({ slug }) => slug);
+    for (const origin of ["https://mert.gg", "https://web.example.workers.dev", "http://mcp.localhost:4321"]) {
+      expect(await slugs(origin), origin).toEqual(["sample-post"]);
+    }
+    expect(await slugs("https://mcp.mert.gg")).toContain("secret-post");
   });
 
   it("is in the preview's list where it would be if it was published now", async () => {
