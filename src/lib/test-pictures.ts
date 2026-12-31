@@ -15,8 +15,15 @@ export const webp = (...chunks: Uint8Array[]) => {
   return joined("RIFF", uint32(body.length), body);
 };
 
-export const frame = (width: number, height: number) =>
-  chunk("VP8 ", joined([0, 0, 0, 0x9d, 0x01, 0x2a, width & 255, width >> 8, height & 255, height >> 8], "pixels!"));
+export const frame = (width: number, height: number, bytesPerPixel = 0) =>
+  chunk(
+    "VP8 ",
+    joined(
+      [0, 0, 0, 0x9d, 0x01, 0x2a, width & 255, width >> 8, height & 255, height >> 8],
+      "pixels!",
+      new Uint8Array(Math.round(width * height * bytesPerPixel)),
+    ),
+  );
 
 export const header = (flags: number, width: number, height: number) =>
   chunk("VP8X", joined([flags, 0, 0, 0], uint32(width - 1).slice(0, 3), uint32(height - 1).slice(0, 3)));
@@ -37,6 +44,7 @@ type Images = Pick<ImagesBinding, "info" | "input">;
 export function fakeImages(source: { width: number; height: number }) {
   const state = {
     source,
+    bytesPerPixel: 0,
     result: undefined as Uint8Array<ArrayBuffer> | undefined,
     infoError: undefined as number | undefined,
     outputError: undefined as number | undefined,
@@ -58,12 +66,17 @@ export function fakeImages(source: { width: number; height: number }) {
         output: async ({ format, anim }: ImageOutputOptions) => {
           state.conversions += 1;
           if (state.outputError) throw failure(state.outputError);
-          const width = wanted.fit === "scale-down" ? Math.min(state.source.width, wanted.width!) : (wanted.width ?? state.source.width);
-          const height = Math.round((state.source.height * width) / state.source.width);
+          const scale = Math.min(
+            wanted.fit === "scale-down" ? 1 : Infinity,
+            (wanted.width ?? state.source.width) / state.source.width,
+            (wanted.height ?? Infinity) / state.source.height,
+          );
+          const width = Math.round(state.source.width * scale);
+          const height = Math.round(state.source.height * scale);
           const file = webp(
             header(0x20 | 0x08 | 0x04 | (anim === false ? 0 : 0x02), width, height),
             chunk("ICCP", letters("colours")),
-            frame(width, height),
+            frame(width, height, state.bytesPerPixel),
             chunk("EXIF", letters("owner, 41N 29E")),
             chunk("XMP ", letters("<x:xmpmeta/>")),
             chunk("C2PA", letters("signed by a camera")),
@@ -83,7 +96,7 @@ export function fakeBucket() {
   const bucket = {
     get: async (key: string) => {
       const file = files.get(key);
-      return file ? { body: new Blob([file]).stream(), httpEtag: '"etag"' } : null;
+      return file ? { body: new Blob([file]).stream(), arrayBuffer: async () => file.slice().buffer, httpEtag: '"etag"' } : null;
     },
     put: async (key: string, file: Uint8Array<ArrayBuffer>) => void files.set(key, file),
     delete: async (key: string) => void files.delete(key),
