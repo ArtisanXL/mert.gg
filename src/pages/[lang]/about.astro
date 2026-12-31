@@ -2,6 +2,7 @@
 import BaseLayout from "~/layouts/BaseLayout.astro";
 import { SITE, BRAND } from "~/consts";
 import { isLocale, useTranslations, localePath } from "~/i18n";
+import { languagesOfPage } from "~/lib/languages";
 import { buildAboutPageEntity, buildBreadcrumbEntity } from "~/lib/schema";
 
 const { lang: locale } = Astro.params;
@@ -30,7 +31,7 @@ const jsonLd = [
   locale={locale}
   title={`${copy.title} · ${BRAND}`}
   description={copy.descriptionMeta}
-  altPath="/about"
+  languages={languagesOfPage("/about")}
   jsonLd={jsonLd}
 >
   <div class="shell">

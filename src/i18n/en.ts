@@ -21,6 +21,8 @@ export const en: Strings = {
     themeToggle: "Toggle theme",
     languageSwitch: "Türkçe",
     languageSwitchLabel: "Switch language",
+    missingPost: { text: "This post isn't available in Turkish.", link: "Go to the Turkish posts" },
+    missingTag: { text: "There are no Turkish posts with this tag.", link: "Go to the Turkish tags" },
   },
   footer: {
     pages: "Pages",

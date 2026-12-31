@@ -1,18 +1,24 @@
 ---
 import { NAV_KEYS, NAV_PATHS } from "~/consts";
 import { type Locale, useTranslations, otherLocale, localePath } from "~/i18n";
+import { type Languages, languagesOfPage } from "~/lib/languages";
 import ThemeToggle from "~/components/ThemeToggle.astro";
 
 interface Props {
   locale: Locale;
-  /** Path (without locale prefix) of the counterpart page in the other locale. */
-  altPath?: string;
+  languages?: Languages;
 }
 
-const { locale, altPath = "/" } = Astro.props;
+const { locale, languages = languagesOfPage("/") } = Astro.props;
 const t = useTranslations(locale);
 const other = otherLocale(locale);
 const otherT = useTranslations(other);
+const otherPath = languages.paths[other];
+const missing = {
+  page: undefined,
+  post: { ...t.nav.missingPost, href: localePath(other, "/blog") },
+  tag: { ...t.nav.missingTag, href: localePath(other, "/tags") },
+}[languages.kind];
 
 const navLinks = NAV_KEYS.map((key) => ({
   key,
@@ -50,17 +56,34 @@ const isActive = (href: string) => {
       <a class="icon-btn" href={`/${locale}/rss.xml`} aria-label={t.nav.rss} title={t.nav.rss}>
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11a9 9 0 0 1 9 9M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1.5" fill="currentColor"/></svg>
       </a>
-      <a
-        class="icon-btn"
-        href={localePath(other, altPath)}
-        aria-label={t.nav.languageSwitchLabel}
-        title={otherT.htmlLang.toUpperCase()}
-        hreflang={other}
-        style="font-family: var(--font-mono); font-size: 11px; font-weight: 600;"
-      >
-        {other.toUpperCase()}
-      </a>
+      {otherPath ? (
+        <a
+          class="icon-btn language-switch"
+          href={otherPath}
+          aria-label={t.nav.languageSwitchLabel}
+          title={otherT.htmlLang.toUpperCase()}
+          hreflang={other}
+        >
+          {other.toUpperCase()}
+        </a>
+      ) : (
+        <button
+          type="button"
+          class="icon-btn language-switch"
+          popovertarget="missing-language"
+          aria-label={t.nav.languageSwitchLabel}
+          title={otherT.htmlLang.toUpperCase()}
+        >
+          {other.toUpperCase()}
+        </button>
+      )}
       <ThemeToggle locale={locale} />
     </div>
   </div>
+  {!otherPath && missing && (
+    <div id="missing-language" class="missing-language" popover>
+      <p>{missing.text}</p>
+      <a href={missing.href} hreflang={other}>{missing.link}</a>
+    </div>
+  )}
 </header>

@@ -12,6 +12,7 @@ import BaseHead from "~/components/BaseHead.astro";
 import Header from "~/components/Header.astro";
 import Footer from "~/components/Footer.astro";
 import { type Locale, useTranslations } from "~/i18n";
+import type { Languages } from "~/lib/languages";
 
 interface Props {
   locale: Locale;
@@ -19,8 +20,8 @@ interface Props {
   description?: string;
   image?: string;
   canonicalURL?: string;
-  /** Counterpart path in the other locale, used by the language switcher and hreflang. */
-  altPath?: string;
+  /** Where the page is in each language. Left out on a page that has no address of its own, such as the 404. */
+  languages?: Languages;
   /** Hide the page from search engines. */
   noindex?: boolean;
   /** Page-specific JSON-LD entities merged into the global @graph. */
@@ -31,7 +32,7 @@ interface Props {
   nextUrl?: string;
 }
 
-const { locale, title, description, image, canonicalURL, altPath, noindex, jsonLd, prevUrl, nextUrl } =
+const { locale, title, description, image, canonicalURL, languages, noindex, jsonLd, prevUrl, nextUrl } =
   Astro.props;
 const t = useTranslations(locale);
 ---
@@ -45,7 +46,7 @@ const t = useTranslations(locale);
       description={description}
       image={image}
       canonicalURL={canonicalURL}
-      altPath={altPath}
+      alternates={languages?.alternates}
       noindex={noindex}
       jsonLd={jsonLd}
       prevUrl={prevUrl}
@@ -54,7 +55,7 @@ const t = useTranslations(locale);
   </head>
   <body>
     <a href="#content" class="skip-link">{t.skipLink}</a>
-    <Header locale={locale} altPath={altPath} />
+    <Header locale={locale} languages={languages} />
     <main id="content">
       <slot />
     </main>
