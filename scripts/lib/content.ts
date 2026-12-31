@@ -1,8 +1,8 @@
 /** Reads `content/` and turns it into the rows that go into D1. */
 import { access, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { createMarkdownProcessor } from "@astrojs/markdown-remark";
 import matter from "gray-matter";
+import { createRenderer } from "../../src/lib/markdown.ts";
 
 export const LOCALES = ["tr", "en"] as const;
 export type Locale = (typeof LOCALES)[number];
@@ -111,18 +111,6 @@ export function parsePost(source: string, locale: Locale, slug: string): Omit<Po
     markdown: content.trim(),
     wordCount: content.trim().split(/\s+/).length,
   };
-}
-
-/** Same Markdown pipeline and code themes the site has always used. */
-export async function createRenderer(): Promise<(markdown: string) => Promise<string>> {
-  const processor = await createMarkdownProcessor({
-    shikiConfig: {
-      themes: { light: "github-light", dark: "github-dark" },
-      defaultColor: false,
-      wrap: true,
-    },
-  });
-  return async (markdown) => (await processor.render(markdown)).code;
 }
 
 /** Mistakes that only show when the files are read together. */
