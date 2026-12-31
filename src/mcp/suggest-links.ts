@@ -1,6 +1,6 @@
 /** Suggests links between posts. The related posts on the site have their own rule, see `src/lib/related.ts`. */
 import type { Locale } from "~/i18n";
-import { BRAND, SITE } from "~/consts";
+import { isOnSite, readFormattedText } from "~/lib/formatted-text";
 import { getPostUrl } from "~/lib/posts";
 import type { Status } from "~/lib/save-post";
 import type { PostAddress } from "./post-changes.ts";
@@ -23,15 +23,10 @@ const TAG_SCORE = 3;
 const MAX_WORD_SCORE = 10;
 const MIN_WORDS_WITHOUT_TAG = 3;
 
-/**
- * The addresses on the site that a post links to. They come from the formatted text, where every way to write a link
- * looks the same, code is escaped and attributes are always in double quotes. A comment is matched whole, so that a
- * link in it doesn't count.
- */
+/** The addresses on the site that a post links to. */
 function findLinks({ content_html, ...post }: PostRow): Set<string> {
-  const found = content_html.matchAll(/<!--[\s\S]*?--!?>|<a(?:\s+[^\s=>"]+(?:="[^"]*")?)*?\s+href="([^"]*)"/g);
-  const links = Array.from(found, ([, href]) => (href === undefined ? null : URL.parse(href, SITE.url + getPostUrl(post))));
-  return new Set(links.flatMap((link) => (link?.host === BRAND ? [link.pathname.replace(/\/?$/, "/")] : [])));
+  const { links } = readFormattedText(content_html, post);
+  return new Set(links.filter(isOnSite).map(({ url }) => url!.pathname.replace(/\/?$/, "/")));
 }
 
 const toPost = (row: PostRow) => ({

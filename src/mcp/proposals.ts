@@ -18,6 +18,7 @@ import {
 import { publishedIn } from "./content.ts";
 import { type AppliedDeletion, createDeleting, type Deletion, type DeletionTarget, type TopicReturn } from "./deleting.ts";
 import { addressOf, findPost, type PostAddress, toPostChange, type WantedChange } from "./post-changes.ts";
+import { type Counterpart, whatReadersGet } from "./what-readers-get.ts";
 
 const LASTS_MINUTES = 60;
 
@@ -58,6 +59,9 @@ interface Copy {
 
 const PLAIN_FIELDS = ["status", "slug", "title", "description", "tags", "featured", "noindex", "canonical", "image"] as const;
 
+/** What the preview of a draft shows, in the page or in its head. */
+const PREVIEWED_FIELDS = ["title", "description", "markdown", "tags", "noindex", "canonical", "image"] as const;
+
 /** What a return to a previous copy brings back. Not if the post is published, its address or its counterpart. */
 const RETURNED_FIELDS = ["title", "description", "markdown", "tags", "featured", "noindex", "canonical", "image"] as const;
 
@@ -83,6 +87,15 @@ const deletedSince = (kind: CopyKind) =>
     `The ${kind} of this copy is deleted. Bring it back first with bring_back: list_previous_copies with "deleted" names the copy for that.`,
   );
 
+function fieldDifference(before: PostState, after: PostState): Record<string, unknown> {
+  const difference: Record<string, unknown> = {};
+  for (const field of PLAIN_FIELDS) {
+    if (!same(before[field], after[field])) difference[field] = { from: before[field], to: after[field] };
+  }
+  if (before.markdown !== after.markdown) difference.markdown = textDifference(before.markdown, after.markdown);
+  return difference;
+}
+
 export function createProposals(db: D1Database, loadSaver: () => Promise<PostSaver>, now = () => new Date()) {
   const deleting = createDeleting(db, loadSaver);
 
@@ -96,13 +109,53 @@ export function createProposals(db: D1Database, loadSaver: () => Promise<PostSav
     return { proposal: id, expires: new Date(time.valueOf() + LASTS_MINUTES * 60_000).toISOString() };
   }
 
-  /** Addresses of the posts with a translation key, other than one post. */
-  async function linkedTo(translationKey: string | null, id: number): Promise<string | null> {
+  /** The post with a translation key, other than one post. */
+  async function linkedTo(translationKey: string | null, id: number): Promise<Counterpart | null> {
     if (!translationKey) return null;
     return db
-      .prepare("SELECT locale || '/' || slug AS address FROM posts WHERE translation_key = ?1 AND id <> ?2")
+      .prepare("SELECT locale || '/' || slug AS address, status FROM posts WHERE translation_key = ?1 AND id <> ?2")
       .bind(translationKey, id)
+      .first<Counterpart>();
+  }
+
+  /**
+   * The address of the post that had a translation key when a previous copy of another post was kept. What a post was
+   * at that time is in its next previous copy, or in the post itself when it didn't change since.
+   * A deleted post always has one.
+   */
+  async function linkedAt(copy: number, translationKey: string | null, id: number): Promise<string | null> {
+    if (!translationKey) return null;
+    return db
+      .prepare(
+        `SELECT p.address
+           FROM (SELECT CAST(id AS TEXT) AS subject, locale || '/' || slug AS address, translation_key FROM posts
+                 UNION ALL SELECT subject, address, NULL FROM deleted_content WHERE kind = 'post') p
+          WHERE p.subject <> ?1 AND ?2 = iif(
+            EXISTS (SELECT 1 FROM previous_copies c WHERE c.kind = 'post' AND c.subject = p.subject AND c.id > ?3),
+            (SELECT json_extract(c.body, '$.translationKey') FROM previous_copies c
+              WHERE c.kind = 'post' AND c.subject = p.subject AND c.id > ?3 ORDER BY c.id LIMIT 1),
+            p.translation_key)`,
+      )
+      .bind(String(id), translationKey, copy)
       .first<string>("address");
+  }
+
+  /** How a post differs from what readers saw before it was taken back to draft. */
+  async function sinceLastPublished(id: number, after: PostState, counterpart: string | null) {
+    const copy = await db
+      .prepare(
+        `SELECT id, body FROM previous_copies
+          WHERE kind = 'post' AND subject = ?1 AND json_extract(body, '$.status') = 'published' ORDER BY id DESC LIMIT 1`,
+      )
+      .bind(String(id))
+      .first<Pick<Copy, "id" | "body">>();
+    if (!copy) return "There is no copy of what readers last saw.";
+    const seen = JSON.parse(copy.body) as PostState;
+    const from = await linkedAt(copy.id, seen.translationKey, id);
+    return {
+      ...fieldDifference(seen, after),
+      ...(from === counterpart ? {} : { counterpart: { from, to: counterpart } }),
+    };
   }
 
   async function homePage(id: number, before: PostState, after: PostState) {
@@ -127,18 +180,29 @@ export function createProposals(db: D1Database, loadSaver: () => Promise<PostSav
 
   async function proposePost(proposed: Extract<Stored, { kind: "post" }>) {
     const { post, change, revised, counterpart } = proposed;
-    const { before, after, drawAgain } = await (await loadSaver()).planChange(post, change, { revised });
-    const difference: Record<string, unknown> = {};
-    for (const field of PLAIN_FIELDS) {
-      if (!same(before[field], after[field])) difference[field] = { from: before[field], to: after[field] };
+    const saver = await loadSaver();
+    const { before, after, drawAgain } = await saver.planChange(post, change, { revised });
+    const publishes = before.status === "draft" && after.status === "published";
+    const unseen = PREVIEWED_FIELDS.filter((field) => !same(before[field], after[field]));
+    if (publishes && unseen.length > 0) {
+      throw new SaveRefused(
+        "invalid",
+        `The preview shows the draft as it is saved, so the owner would not see the new ${unseen.join(", ")}. Use edit_draft first, then propose to publish it.`,
+      );
     }
+    const linked = counterpart
+      ? await db
+          .prepare("SELECT locale || '/' || slug AS address, status FROM posts WHERE id = ?1")
+          .bind(counterpart.id)
+          .first<Counterpart>()
+      : await linkedTo(after.translationKey, post.id);
+    const difference = fieldDifference(before, after);
     if (before.translationKey !== after.translationKey) {
-      const to = counterpart
-        ? await db.prepare("SELECT locale || '/' || slug AS address FROM posts WHERE id = ?1").bind(counterpart.id).first<string>("address")
-        : await linkedTo(after.translationKey, post.id);
-      difference.counterpart = { from: await linkedTo(before.translationKey, post.id), to };
+      difference.counterpart = {
+        from: (await linkedTo(before.translationKey, post.id))?.address ?? null,
+        to: linked?.address ?? null,
+      };
     }
-    if (before.markdown !== after.markdown) difference.markdown = textDifference(before.markdown, after.markdown);
     return {
       ...(await store(proposed)),
       post: addressOf(before),
@@ -148,6 +212,10 @@ export function createProposals(db: D1Database, loadSaver: () => Promise<PostSav
         after.revisedAt === null ? "none" : before.revisedAt === after.revisedAt ? `stays ${after.revisedAt}` : "moves to when this is applied",
       shareImage: drawAgain ? "is drawn again" : "stays",
       ...(await homePage(post.id, before, after)),
+      ...(publishes ? { readersGet: await whatReadersGet(db, after, await saver.render(after.markdown), linked) } : {}),
+      ...(publishes && before.firstPublishedAt
+        ? { sinceLastPublished: await sinceLastPublished(post.id, after, linked?.address ?? null) }
+        : {}),
     };
   }
 

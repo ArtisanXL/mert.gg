@@ -14,7 +14,7 @@ beforeAll(async () => {
   const saver = createPostSaver({
     db,
     images: { put: async () => null as never, delete: async () => {} },
-    render: async (markdown) => markdown,
+    render: async (markdown) => ({ html: markdown, rawHtml: [] }),
     draw: async () => new Uint8Array(),
     clearPages: async () => {},
   });
