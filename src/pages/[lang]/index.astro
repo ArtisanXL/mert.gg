@@ -2,7 +2,7 @@
 import BaseLayout from "~/layouts/BaseLayout.astro";
 import FeaturedCard from "~/components/FeaturedCard.astro";
 import PostRow from "~/components/PostRow.astro";
-import { getPostUrl } from "~/lib/posts";
+import { FEATURED_ON_HOME, getPostUrl } from "~/lib/posts";
 import { SITE } from "~/consts";
 import { isLocale, localePath } from "~/i18n";
 import {
@@ -19,7 +19,7 @@ const [copy, posts] = await Promise.all([
   store.page(locale, "home", { name: SITE.author.name }),
   store.posts(locale),
 ]);
-const featured = posts.filter((p) => p.featured).slice(0, 2);
+const featured = posts.filter((p) => p.featured).slice(0, FEATURED_ON_HOME);
 const recent = posts.slice(0, 8);
 
 const siteOrigin = Astro.site ?? new URL(SITE.url);

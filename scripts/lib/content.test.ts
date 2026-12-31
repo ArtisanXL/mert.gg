@@ -19,6 +19,12 @@ describe("parsePost", () => {
     });
   });
 
+  it("lets only a draft go without a publish date", () => {
+    const undated = "title: T\ndescription: D";
+    expect(parsePost(file(`${undated}\ndraft: true`), "tr", "a").publishedAt).toBeNull();
+    expect(() => parsePost(file(undated), "tr", "a")).toThrow('"pubDate" is missing');
+  });
+
   it("names the file and every mistake in it", () => {
     expect(() => parsePost(file("title: 5\npubDate: soon\ntagz: [a]"), "en", "bad")).toThrow(
       'content/posts/en/bad.md: "description" is missing, "title" should be a string, "pubDate" should be a date, "tagz" is not a known field',
@@ -35,7 +41,7 @@ it("highlights code for both themes", async () => {
 it("reports unknown tags and doubled translation keys", async () => {
   const one = { ...parsePost(file(`${minimal}\ntags: [nope]\ntranslationKey: k`), "tr", "one"), html: "" };
   expect(findProblems({ posts: [one, { ...one, slug: "two", tags: [] }], tags: [] })).toEqual([
-    'tr/one: tag "nope" is not in content/tags.json',
+    'tr/one: tag "nope" does not exist',
     'tr/two: translationKey "k" is also on tr/one',
   ]);
 });
