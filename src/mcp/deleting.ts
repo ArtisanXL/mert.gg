@@ -1,5 +1,7 @@
-/** Deletes drafts, tags and topics after the owner's yes, and brings them back. */
-import { type Deleted, findDeleted, listDeleted } from "~/lib/deleted-content";
+/** Deletes drafts, tags, topics and pictures after the owner's yes, and brings all but pictures back. */
+import { type Deleted, findDeleted, listDeleted, listDeletedPostsWith } from "~/lib/deleted-content";
+import { PICTURE_FOLDER } from "~/lib/picture-use";
+import type { Pictures } from "~/lib/pictures";
 import { type PostRef, type PostSaver, SaveRefused } from "~/lib/save-post";
 import { bringBackTag, checkUnused, deleteTag, findTag, type TagState } from "~/lib/save-tag";
 import { bringBackTopic, deleteTopic, findTopic, planTopicBack, type TopicState } from "~/lib/save-topic";
@@ -9,7 +11,8 @@ import { addressOf, findPost, type PostAddress } from "./post-changes.ts";
 export type Deletion =
   | { kind: "delete post"; post: PostRef }
   | { kind: "delete tag"; tag: TagState }
-  | { kind: "delete topic"; topic: Pick<TopicState, "slug" | "revision"> };
+  | { kind: "delete topic"; topic: Pick<TopicState, "slug" | "revision"> }
+  | { kind: "delete picture"; picture: string };
 
 /** Brings back the topic that was deleted with this previous copy. */
 export type TopicReturn = { kind: "bring back topic"; copy: number };
@@ -19,7 +22,12 @@ export interface DeletionTarget {
   post?: PostAddress;
   topic?: string;
   tag?: string;
+  /** Address of a stored picture. */
+  picture?: string;
 }
+
+const PICTURE_NOTE =
+  "A deleted picture can't be brought back. Browsers that opened it may keep it for a day, and after a rollback of the Worker Cloudflare may show it for up to a week.";
 
 export type AppliedDeletion = Awaited<ReturnType<ReturnType<typeof createDeleting>["apply"]>>;
 
@@ -29,7 +37,7 @@ function titleOf({ kind, body }: Deleted) {
   return kind === "tag" ? { tr: said.tr, en: said.en } : said.title;
 }
 
-export function createDeleting(db: D1Database, loadSaver: () => Promise<PostSaver>) {
+export function createDeleting(db: D1Database, loadSaver: () => Promise<PostSaver>, pictures: Pictures) {
   async function planDraft(address: PostAddress) {
     const { id, revision, status } = await findPost(db, address);
     if (status === "published") {
@@ -66,6 +74,19 @@ export function createDeleting(db: D1Database, loadSaver: () => Promise<PostSave
     };
   }
 
+  async function planPicture(address: string) {
+    const picture = await pictures.findUnused(address);
+    const deletedPosts = await listDeletedPostsWith(db, address.slice(PICTURE_FOLDER.length));
+    return {
+      deletion: { kind: "delete picture", picture: address } satisfies Deletion,
+      shown: {
+        deletes: picture,
+        deletedPostsWithIt: deletedPosts.map((post) => ({ address: post.address, title: titleOf(post), copy: post.copy })),
+        note: PICTURE_NOTE,
+      },
+    };
+  }
+
   async function findOnList(copy: number): Promise<Deleted> {
     const deleted = await findDeleted(db, copy);
     if (!deleted) throw new SaveRefused("missing", `Nothing deleted has the copy ${copy}. See list_previous_copies with "deleted".`);
@@ -74,15 +95,16 @@ export function createDeleting(db: D1Database, loadSaver: () => Promise<PostSave
 
   return {
     /** What would be deleted, and what follows from it. Changes nothing. */
-    async plan({ post, topic, tag }: DeletionTarget) {
-      if ([post, topic, tag].filter((given) => given !== undefined).length !== 1) {
-        throw new SaveRefused("invalid", "Give one of post, topic and tag.");
+    async plan({ post, topic, tag, picture }: DeletionTarget) {
+      if ([post, topic, tag, picture].filter((given) => given !== undefined).length !== 1) {
+        throw new SaveRefused("invalid", "Give one of post, topic, tag and picture.");
       }
       if (post) return planDraft(post);
+      if (picture !== undefined) return planPicture(picture);
       return topic === undefined ? planTag(tag!) : planTopic(topic);
     },
 
-    /** `alongside` is saved with it, or not at all. */
+    /** `alongside` is saved with it, or not at all. For a picture that is when the last step is done. */
     async apply(deletion: Deletion, alongside: D1PreparedStatement[]) {
       if (deletion.kind === "delete tag") {
         const { tag } = deletion;
@@ -92,6 +114,15 @@ export function createDeleting(db: D1Database, loadSaver: () => Promise<PostSave
         const { topic } = deletion;
         const copy = await deleteTopic(db, topic, alongside);
         return { kind: "deleted topic" as const, topic: topic.slug, copy, pageCache: await (await loadSaver()).clearPages() };
+      }
+      if (deletion.kind === "delete picture") {
+        const { picture } = deletion;
+        const { clearPages } = await loadSaver();
+        const outcome = await pictures.delete(picture, { clearPages, alongside });
+        return {
+          kind: "deleted picture" as const, picture, ...outcome,
+          ...(outcome.record === "done" ? {} : { next: "The picture is not gone yet. Apply the same proposal again, or a new one, to go on from the step that failed." }),
+        };
       }
       const { address, ...outcome } = await (await loadSaver()).deleteDraft(deletion.post, alongside);
       return {

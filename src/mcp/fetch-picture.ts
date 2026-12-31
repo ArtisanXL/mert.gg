@@ -7,7 +7,7 @@ import { isHiddenHost } from "./host.ts";
 export type FetchElsewhere = (address: string, init: RequestInit) => Promise<Response>;
 
 const MAX_REDIRECTS = 3;
-const REDIRECTS = [301, 302, 303, 307, 308];
+export const REDIRECTS = [301, 302, 303, 307, 308];
 const TIMEOUT = 30_000;
 
 /** Only types that can be stored: a site that offers several then doesn't send AVIF. */
