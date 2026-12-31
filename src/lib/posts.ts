@@ -27,6 +27,9 @@ export interface Post {
   wordCount: number;
 }
 
+/** The home page shows the newest featured posts, and has room for this many. */
+export const FEATURED_ON_HOME = 2;
+
 export function getPostUrl(post: Pick<Post, "locale" | "slug">): string {
   return `/${post.locale}/blog/${post.slug}/`;
 }

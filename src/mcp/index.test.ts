@@ -120,13 +120,17 @@ async function use(name: string, input: Record<string, unknown> = {}) {
 }
 
 describe("tools", () => {
-  it("say which of them only read, and that none destroys anything", async () => {
+  it("say which of them only read, and that only applying a proposal needs a yes", async () => {
     const { tools } = await client.listTools();
-    const names = (readOnly: boolean) =>
-      tools.filter((tool) => tool.annotations?.readOnlyHint === readOnly).map((tool) => tool.name).sort();
-    expect(names(true)).toEqual(["get_page", "get_post", "list_pages", "list_posts", "list_tags", "list_topics"]);
-    expect(names(false)).toEqual(["add_tag", "create_draft", "edit_draft"]);
-    for (const tool of tools) expect(tool.annotations?.destructiveHint ?? false, tool.name).toBe(false);
+    const names = (keep: (hints: { readOnlyHint?: boolean; destructiveHint?: boolean }) => unknown) =>
+      tools.filter(({ annotations }) => keep(annotations!)).map(({ name }) => name).sort();
+    expect(names(({ readOnlyHint }) => readOnlyHint)).toEqual([
+      "get_page", "get_post", "list_pages", "list_posts", "list_previous_copies", "list_tags", "list_topics",
+    ]);
+    expect(names(({ readOnlyHint, destructiveHint }) => !readOnlyHint && destructiveHint === false)).toEqual([
+      "add_tag", "create_draft", "edit_draft", "propose_post_change", "propose_return", "propose_tag_names",
+    ]);
+    expect(names(({ readOnlyHint, destructiveHint }) => !readOnlyHint && destructiveHint !== false)).toEqual(["apply_proposal"]);
   });
 
   it("list posts, drafts included", async () => {
@@ -278,6 +282,37 @@ describe("writing drafts", () => {
     expect((await use("add_tag", { ...tag, slug: "Not good" })).isError).toBe(true);
     expect((await use("add_tag", { ...tag, slug: "blank", tr: " " })).isError).toBe(true);
     expect((await use("list_tags")).value).toHaveLength(4);
+  });
+});
+
+describe("changing what readers see", () => {
+  beforeEach(async () => {
+    services = await sampleServices();
+  });
+
+  it("publishes a draft in two steps", async () => {
+    const post = { locale: "en", slug: "sample-draft" };
+    const { value } = await use("propose_post_change", { ...post, revision: 1, changes: { status: "published" } });
+    expect(value).toMatchObject({
+      difference: { status: { from: "draft", to: "published" } },
+      preview: "https://mcp.mert.gg/preview/en/sample-draft/",
+      reminder: "en/sample-draft has no counterpart in tr.",
+    });
+    expect((await use("get_post", post)).value).toMatchObject({ status: "draft", revision: 1 });
+    expect((await use("apply_proposal", { proposal: value.proposal })).value).toMatchObject({
+      status: "published", revision: 2, address: "https://mert.gg/en/blog/sample-draft/", shareImage: "done", pageCache: "done",
+    });
+    expect((await use("get_post", post)).value).toMatchObject({ status: "published", revision: 2 });
+    expect(await use("apply_proposal", { proposal: value.proposal })).toMatchObject({ isError: true, value: expect.stringContaining("already applied") });
+  });
+
+  it("lists the previous copies of either a post or a tag", async () => {
+    const { value } = await use("propose_tag_names", { slug: "edge", en: "The edge" });
+    await use("apply_proposal", { proposal: value.proposal });
+    expect((await use("list_previous_copies", { tag: "edge" })).value).toMatchObject([{ tr: "Edge", en: "Edge", thenChanged: ["en"] }]);
+    expect((await use("list_previous_copies", { post: { locale: "en", slug: "sample-post" } })).value).toEqual([]);
+    expect((await use("list_previous_copies", {})).value).toContain("either a post or a tag");
+    expect((await use("propose_return", { copy: 99 })).value).toContain("no previous copy 99");
   });
 });
 

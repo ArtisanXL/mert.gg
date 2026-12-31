@@ -72,10 +72,9 @@ export class SaveRefused extends Error {
   }
 }
 
-interface Row extends PostFields {
-  id: number;
+/** A post as it is, or as it would be after a change. */
+export interface PostState extends PostFields {
   locale: Locale;
-  revision: number;
   status: Status;
   publishedAt: string | null;
   revisedAt: string | null;
@@ -85,7 +84,7 @@ interface Row extends PostFields {
 const flag = (column: string) => `json(iif(p.${column}, 'true', 'false'))`;
 
 /** A post as one JSON document, for reading it and for its previous copies. */
-const POST_JSON = `json_object(
+export const POST_JSON = `json_object(
   'locale', p.locale, 'slug', p.slug, 'title', p.title, 'description', p.description, 'markdown', p.content_md,
   'tags', json((SELECT json_group_array(t.slug ORDER BY pt.position)
                   FROM post_tags pt JOIN tags t ON t.id = pt.tag_id WHERE pt.post_id = p.id)),
@@ -282,8 +281,59 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
     }));
   }
 
+  /** Checks a change and says what it would make of the post. Writes nothing. */
+  async function planChange({ id, revision }: PostRef, change: PostChange, { revised }: { revised: boolean }) {
+    const row = await db
+      .prepare(`SELECT p.revision, ${POST_JSON} AS body FROM posts p WHERE p.id = ?1`)
+      .bind(id)
+      .first<{ revision: number; body: string }>();
+    if (!row) throw new SaveRefused("missing", "There is no such post.");
+    const before = JSON.parse(row.body) as PostState;
+    const { locale } = before;
+    const address = `${locale}/${before.slug}`;
+    if (row.revision !== revision) {
+      throw new SaveRefused("changed", `${address} was changed in the meantime. Read it again first.`);
+    }
+
+    const wanted = named(change);
+    const post = fieldsOf({ ...before, ...wanted });
+    const status = wanted.status ?? before.status;
+    if (status === before.status && same(post, fieldsOf(before))) {
+      throw new SaveRefused("invalid", `This changes nothing in ${address}.`);
+    }
+    if (post.slug !== before.slug && before.firstPublishedAt) {
+      throw new SaveRefused("invalid", `${address} has been published, so its address can't change.`);
+    }
+    checkFields(post);
+    await checkLinks(locale, post, id);
+
+    const time = now().toISOString();
+    const firstTime = status === "published" && !before.firstPublishedAt;
+    const saysMore =
+      revised &&
+      (post.title !== before.title || post.description !== before.description || post.markdown !== before.markdown);
+    const after: PostState = {
+      ...post,
+      locale,
+      status,
+      publishedAt: firstTime ? time : before.publishedAt,
+      revisedAt: firstTime ? null : before.firstPublishedAt && saysMore ? time : before.revisedAt,
+      firstPublishedAt: firstTime ? time : before.firstPublishedAt,
+    };
+    const shown = ({ tags }: PostFields) => tags.slice(0, TAGS_ON_IMAGE);
+    const drawAgain =
+      status === "published" &&
+      !post.image &&
+      (before.status === "draft" ||
+        before.image !== null ||
+        post.title !== before.title ||
+        !same(shown(post), shown(before)));
+    return { before, after, drawAgain };
+  }
+
   return {
     createDrafts,
+    planChange,
 
     /**
      * Changes a post, publishes it or takes it back to draft.
@@ -292,43 +342,16 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
      * just a corrected typo. Only then does the revised date move.
      *
      * `counterpart` is an existing post that gets the translation key of this one.
+     * `alongside` is saved together with the change, or not at all.
      */
     async change(
       { id, revision }: PostRef,
       change: PostChange,
-      { revised, counterpart }: { revised: boolean; counterpart?: PostRef },
+      { revised, counterpart, alongside = [] }: { revised: boolean; counterpart?: PostRef; alongside?: D1PreparedStatement[] },
     ): Promise<SavedPost> {
-      const row = await db
-        .prepare(`SELECT p.revision, ${POST_JSON} AS body FROM posts p WHERE p.id = ?1`)
-        .bind(id)
-        .first<{ revision: number; body: string }>();
-      if (!row) throw new SaveRefused("missing", "There is no such post.");
-      const before = JSON.parse(row.body) as Row;
-      const { locale } = before;
+      const { before, after: post, drawAgain } = await planChange({ id, revision }, change, { revised });
+      const { locale, status, publishedAt, revisedAt } = post;
       const address = `${locale}/${before.slug}`;
-      if (row.revision !== revision) {
-        throw new SaveRefused("changed", `${address} was changed in the meantime. Read it again first.`);
-      }
-
-      const wanted = named(change);
-      const post = fieldsOf({ ...before, ...wanted });
-      const status = wanted.status ?? before.status;
-      if (status === before.status && same(post, fieldsOf(before))) {
-        throw new SaveRefused("invalid", `This changes nothing in ${address}.`);
-      }
-      if (post.slug !== before.slug && before.firstPublishedAt) {
-        throw new SaveRefused("invalid", `${address} has been published, so its address can't change.`);
-      }
-      checkFields(post);
-      await checkLinks(locale, post, id);
-
-      const time = now().toISOString();
-      const firstTime = status === "published" && !before.firstPublishedAt;
-      const saysMore =
-        revised &&
-        (post.title !== before.title || post.description !== before.description || post.markdown !== before.markdown);
-      const publishedAt = firstTime ? time : before.publishedAt;
-      const revisedAt = firstTime ? null : before.firstPublishedAt && saysMore ? time : before.revisedAt;
       const html = await render(post.markdown);
 
       await db
@@ -345,12 +368,13 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
             .bind(
               id, post.slug, post.title, post.description, post.markdown, html, countWords(post.markdown),
               post.translationKey, Number(post.featured), Number(post.noindex), post.canonical, post.image,
-              status, publishedAt, revisedAt, firstTime ? time : before.firstPublishedAt,
+              status, publishedAt, revisedAt, post.firstPublishedAt,
             ),
           db.prepare("DELETE FROM post_tags WHERE post_id = ?1").bind(id),
           tagStatement(locale, post),
           oneCounterpartStatement(locale, post),
           ...linkStatements(counterpart, post.translationKey),
+          ...alongside,
         ])
         .catch((error) => {
           throw refusal(error, {
@@ -359,20 +383,30 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
           });
         });
 
-      const shown = ({ tags }: PostFields) => tags.slice(0, TAGS_ON_IMAGE);
-      const drawAgain =
-        status === "published" &&
-        !post.image &&
-        (before.status === "draft" ||
-          before.image !== null ||
-          post.title !== before.title ||
-          !same(shown(post), shown(before)));
       const shareImage = drawAgain ? await drawShareImage(locale, post) : "not needed";
       const visible = status === "published" || before.status === "published";
       return {
         id, revision: revision + 1, locale, slug: post.slug, status, publishedAt, revisedAt, shareImage,
         pageCache: visible ? await clear() : "not needed",
       };
+    },
+
+    /** Draws the share images that show a renamed tag, and drops the cached pages. */
+    async tagRenamed(tagId: number): Promise<{ shareImages: { drawn: string[]; failed: string[] }; pageCache: Outcome }> {
+      const { results } = await db
+        .prepare(
+          `SELECT ${POST_JSON} AS body FROM posts p JOIN post_tags shown ON shown.post_id = p.id
+            WHERE shown.tag_id = ?1 AND shown.position < ?2 AND p.status = 'published' AND p.image IS NULL`,
+        )
+        .bind(tagId, TAGS_ON_IMAGE)
+        .all<{ body: string }>();
+      const shareImages: { drawn: string[]; failed: string[] } = { drawn: [], failed: [] };
+      for (const { body } of results) {
+        const post = JSON.parse(body) as PostState;
+        const outcome = await drawShareImage(post.locale, post);
+        shareImages[outcome === "done" ? "drawn" : "failed"].push(`${post.locale}/${post.slug}`);
+      }
+      return { shareImages, pageCache: await clear() };
     },
   };
 }
