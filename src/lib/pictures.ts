@@ -6,6 +6,9 @@ import { SaveRefused } from "./save-post.ts";
 
 const MAX_WIDTH = 1600;
 
+/** Without a quality the Images binding writes a lossless WebP, which makes a photo several times larger. */
+const QUALITY = 85;
+
 export const MAX_BYTES = 20_000_000;
 
 /** Cloudflare's limits for the Images binding. */
@@ -157,12 +160,12 @@ const fits = (after: StillWebp, before: { width: number; height: number }) =>
   Math.min(after.width, after.height) <= Math.min(before.width, before.height);
 
 /** Makes a still WebP that is at most this wide. */
-const toWebp = (images: PictureTools["images"], bytes: Uint8Array<ArrayBuffer>, { width, quality }: { width: number; quality?: number }) =>
+const toWebp = (images: PictureTools["images"], bytes: Uint8Array<ArrayBuffer>, { width, quality }: { width: number; quality: number }) =>
   explained(async () => {
     const result = await images
       .input(new Blob([bytes]).stream())
       .transform({ width, fit: "scale-down" })
-      .output({ format: "image/webp", anim: false, ...(quality ? { quality } : {}) });
+      .output({ format: "image/webp", anim: false, quality });
     return new Uint8Array(await result.response().arrayBuffer());
   });
 
@@ -170,7 +173,7 @@ async function convert(images: PictureTools["images"], bytes: Uint8Array<ArrayBu
   const before = await explained(() => images.info(new Blob([bytes]).stream()));
   if (!("width" in before)) throw refuse(UNREADABLE);
   if (Math.max(before.width, before.height) > LIMITS.side || before.width * before.height > LIMITS.area) throw refuse(TOO_LARGE);
-  const after = cleanWebp(await toWebp(images, bytes, { width: MAX_WIDTH }));
+  const after = cleanWebp(await toWebp(images, bytes, { width: MAX_WIDTH, quality: QUALITY }));
   if (!after || !fits(after, before)) {
     throw refuse(`What came back from the conversion is not a still WebP of at most ${MAX_WIDTH} pixels wide, so nothing was stored.`);
   }

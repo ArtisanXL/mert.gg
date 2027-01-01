@@ -1008,6 +1008,11 @@ describe("pictures", () => {
     expect([...stored.files.values()]).toEqual([webp(header(0x20, 1600, 1200), chunk("ICCP", joined("colours")), frame(1600, 1200))]);
   });
 
+  it("names a quality, because the binding writes a lossless file without one", async () => {
+    await fetchPicture();
+    expect(converter.state.qualities).toEqual([85]);
+  });
+
   it("never makes a picture larger than it was", async () => {
     converter.state.source = { width: 640, height: 480 };
     expect((await fetchPicture()).value).toMatchObject({ width: 640, height: 480 });
