@@ -70,6 +70,12 @@ export interface SavingTools {
   now?: () => Date;
 }
 
+interface ChangeOptions {
+  revised: boolean;
+  isReturn?: boolean;
+  counterpart?: PostRef;
+}
+
 export type RefusalReason = "invalid" | "missing" | "changed" | "address taken";
 
 /** Nothing was written. The message says why, for the person who asked for the change. */
@@ -435,6 +441,54 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
     };
   }
 
+  /**
+   * Checks a change and prepares the statements that save it, for a batch of their own or together with others.
+   *
+   * The first statement returns the pictures that the post names and that are gone.
+   */
+  async function prepareChange(ref: PostRef, change: PostChange, { revised, isReturn, counterpart }: ChangeOptions) {
+    const { id } = ref;
+    const plan = await planChange(ref, change, { revised, isReturn });
+    const { before, after: post, rendered: { html }, pictures, newPictures } = plan;
+    const { locale } = post;
+    const address = `${locale}/${before.slug}`;
+    return {
+      plan,
+      changed: counterpart ? `${address} or its counterpart` : address,
+      taken: `${locale}/${post.slug}`,
+      statements: [
+        missingPicturesStatement(db, pictures),
+        picturesAreThereStatement(db, newPictures),
+        copyStatement(ref),
+        db
+          .prepare(
+            `UPDATE posts SET slug = ?2, title = ?3, description = ?4, content_md = ?5, content_html = ?6,
+               word_count = ?7, translation_key = ?8, is_featured = ?9, noindex = ?10, canonical_url = ?11,
+               image = ?12, status = ?13, published_at = ?14, revised_at = ?15, first_published_at = ?16,
+               revision = revision + 1, updated_at = CURRENT_TIMESTAMP
+             WHERE id = ?1`,
+          )
+          .bind(
+            id, post.slug, post.title, post.description, post.markdown, html, countWords(post.markdown),
+            post.translationKey, Number(post.featured), Number(post.noindex), post.canonical, post.image,
+            post.status, post.publishedAt, post.revisedAt, post.firstPublishedAt,
+          ),
+        db.prepare("DELETE FROM post_tags WHERE post_id = ?1").bind(id),
+        tagStatement(locale, post),
+        tagsExistStatement(db, post.tags),
+        oneCounterpartStatement(locale, post),
+        addressIsFreeStatement(db, locale, post.slug),
+        ...linkStatements(counterpart, post.translationKey),
+      ],
+      /** After the batch was stopped: says so when something that the post needs went away in the meantime. */
+      async refuseWhatIsGone(): Promise<void> {
+        if (post.slug !== before.slug) await checkAddress(locale, post.slug);
+        await refuseMissingTags(db, post.tags);
+        await checkPictures(db, newPictures);
+      },
+    };
+  }
+
   return {
     createDrafts,
     planChange,
@@ -450,58 +504,26 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
      * `alongside` is saved together with the change, or not at all.
      */
     async change(
-      { id, revision }: PostRef,
+      ref: PostRef,
       change: PostChange,
-      { revised, isReturn = false, counterpart, alongside = [] }:
-        { revised: boolean; isReturn?: boolean; counterpart?: PostRef; alongside?: D1PreparedStatement[] },
+      { alongside = [], ...how }: ChangeOptions & { alongside?: D1PreparedStatement[] },
     ): Promise<SavedPost> {
-      const plan = await planChange({ id, revision }, change, { revised, isReturn });
-      const { before, after: post, drawAgain, rendered: { html }, pictures, newPictures } = plan;
+      const prepared = await prepareChange(ref, change, how);
+      const { before, after: post, drawAgain } = prepared.plan;
       const { locale, status, publishedAt, revisedAt } = post;
-      const address = `${locale}/${before.slug}`;
-
       const [missing] = await db
-        .batch<{ address: string }>([
-          missingPicturesStatement(db, pictures),
-          picturesAreThereStatement(db, newPictures),
-          copyStatement({ id, revision }),
-          db
-            .prepare(
-              `UPDATE posts SET slug = ?2, title = ?3, description = ?4, content_md = ?5, content_html = ?6,
-                 word_count = ?7, translation_key = ?8, is_featured = ?9, noindex = ?10, canonical_url = ?11,
-                 image = ?12, status = ?13, published_at = ?14, revised_at = ?15, first_published_at = ?16,
-                 revision = revision + 1, updated_at = CURRENT_TIMESTAMP
-               WHERE id = ?1`,
-            )
-            .bind(
-              id, post.slug, post.title, post.description, post.markdown, html, countWords(post.markdown),
-              post.translationKey, Number(post.featured), Number(post.noindex), post.canonical, post.image,
-              status, publishedAt, revisedAt, post.firstPublishedAt,
-            ),
-          db.prepare("DELETE FROM post_tags WHERE post_id = ?1").bind(id),
-          tagStatement(locale, post),
-          tagsExistStatement(db, post.tags),
-          oneCounterpartStatement(locale, post),
-          addressIsFreeStatement(db, locale, post.slug),
-          ...linkStatements(counterpart, post.translationKey),
-          ...alongside,
-        ])
+        .batch<{ address: string }>([...prepared.statements, ...alongside])
         .catch(async (error) => {
-          if (post.slug !== before.slug) await checkAddress(locale, post.slug);
-          await refuseMissingTags(db, post.tags);
-          await checkPictures(db, newPictures);
-          throw refusal(error, {
-            changed: counterpart ? `${address} or its counterpart` : address,
-            taken: `${locale}/${post.slug}`,
-          });
+          await prepared.refuseWhatIsGone();
+          throw refusal(error, prepared);
         });
 
       const shareImage = drawAgain ? await drawShareImage(locale, post) : "not needed";
       const visible = status === "published" || before.status === "published";
       return {
-        id, revision: revision + 1, locale, slug: post.slug, status, publishedAt, revisedAt, shareImage,
+        id: ref.id, revision: ref.revision + 1, locale, slug: post.slug, status, publishedAt, revisedAt, shareImage,
         pageCache: visible ? await clear() : "not needed",
-        ...(isReturn ? gone(missing!.results) : {}),
+        ...(how.isReturn ? gone(missing!.results) : {}),
       };
     },
 
