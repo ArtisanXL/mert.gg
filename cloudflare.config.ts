@@ -1,6 +1,6 @@
 import { bindings, defineConfig, triggers } from "cf/config";
 
-export default defineConfig({
+export default defineConfig(({ isPreview }) => ({
 	worker: {
 		name: "web",
 		compatibilityDate: "2026-08-08",
@@ -10,7 +10,7 @@ export default defineConfig({
 		entrypoint: "./src/worker.ts",
 		// The site and its MCP server. web.<subdomain>.workers.dev stays off.
 		domains: ["mert.gg", "mcp.mert.gg"],
-		triggers: [triggers.scheduled({ schedule: "*/5 * * * *" })],
+		triggers: isPreview ? undefined : [triggers.scheduled({ schedule: "*/5 * * * *" })],
 		workersDev: false,
 		// Branch previews get a public workers.dev link. Each production version gets one too.
 		// Both use the D1 database and R2 bucket below, which are the live ones.
@@ -30,4 +30,4 @@ export default defineConfig({
 			ASSETS: bindings.assets(),
 		},
 	},
-});
+}));

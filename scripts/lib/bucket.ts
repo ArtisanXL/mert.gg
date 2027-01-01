@@ -1,10 +1,9 @@
 /** The R2 bucket with the pictures and share images, through `cf`. */
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
-import config from "../../cloudflare.config.ts";
+import { bucket } from "./worker-config.ts";
 
 const root = join(import.meta.dirname, "../..");
-const bucket = (config as { worker: { env: { SHARE_IMAGES: { name: string } } } }).worker.env.SHARE_IMAGES.name;
 
 function objects(args: string[], { remote = false } = {}): Buffer {
   const all = ["exec", "cf", "r2", "objects", ...args, "--bucket-name", bucket, ...(remote ? [] : ["--local"])];

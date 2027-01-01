@@ -9,10 +9,10 @@
 import { execFile } from "node:child_process";
 import { join } from "node:path";
 import { parseArgs, promisify } from "node:util";
-import config from "../cloudflare.config.ts";
 import { putLocalObject, storedKeys } from "./lib/bucket.ts";
 import { contentDir, findProblems, readContent } from "./lib/content.ts";
 import { chunk, toStatements } from "./lib/statements.ts";
+import { databaseId } from "./lib/worker-config.ts";
 
 const { values: options } = parseArgs({
   options: {
@@ -36,7 +36,6 @@ if (options["dry-run"]) {
 }
 
 const run = promisify(execFile);
-const databaseId = (config as { worker: { env: { DB: { id: string } } } }).worker.env.DB.id;
 for (const group of chunk(toStatements(content))) {
   const args = ["exec", "cf", "d1", "raw", databaseId, "--batch", JSON.stringify(group), "--local"];
   // Not the whole error: it repeats every statement.
