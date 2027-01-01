@@ -6,8 +6,10 @@ import { SaveRefused } from "./save-post.ts";
 
 const MAX_WIDTH = 1600;
 
+export const MAX_BYTES = 20_000_000;
+
 /** Cloudflare's limits for the Images binding. */
-const LIMITS = { bytes: 20_000_000, side: 12_000, area: 100_000_000 };
+const LIMITS = { bytes: MAX_BYTES, side: 12_000, area: 100_000_000 };
 
 const ACCEPTED = "JPEG, PNG, GIF, WebP, HEIC and TIFF are accepted.";
 const TOO_LARGE = "The picture is too large for Cloudflare: at most 12,000 pixels on a side and 100 megapixels, all frames of an animation together.";
@@ -79,6 +81,7 @@ export interface PictureTools {
   db: D1Database;
   bucket: Pick<R2Bucket, "get" | "put" | "delete">;
   images: Pick<ImagesBinding, "info" | "input">;
+  now?: () => Date;
 }
 
 export type Pictures = ReturnType<typeof createPictures>;
@@ -183,7 +186,7 @@ async function smallerCopy(images: PictureTools["images"], { bytes, width, heigh
   throw refuse("The picture is too large to view, even as a smaller copy.");
 }
 
-export function createPictures({ db, bucket, images }: PictureTools) {
+export function createPictures({ db, bucket, images, now = () => new Date() }: PictureTools) {
   /** One stored picture, or a refusal when it is not there. */
   async function find(address: string): Promise<ListedPicture> {
     const row = await db.prepare(`${LISTED} WHERE address = ?1`).bind(address).first<ListedRow>();
@@ -215,14 +218,14 @@ export function createPictures({ db, bucket, images }: PictureTools) {
      * Converts a picture and stores it under a random name. No original is kept.
      * The row comes first and goes last, so that every file has one.
      */
-    async add(body: ReadableStream<Uint8Array> | null, { fileName }: { fileName: string | null }): Promise<StoredPicture> {
+    async add(body: ReadableStream<Uint8Array> | null, { fileName, uploadToken = null }: { fileName: string | null; uploadToken?: string | null }): Promise<StoredPicture> {
       const original = await read(body);
       checkType(original);
       const { bytes, width, height } = await convert(images, original);
       const address = `${PICTURE_FOLDER}${crypto.randomUUID()}.webp`;
       await db
-        .prepare("INSERT INTO pictures (address, width, height, file_name, created_at) VALUES (?1, ?2, ?3, ?4, ?5)")
-        .bind(address, width, height, fileName, new Date().toISOString())
+        .prepare("INSERT INTO pictures (address, width, height, file_name, created_at, upload_link) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")
+        .bind(address, width, height, fileName, now().toISOString(), uploadToken)
         .run();
       try {
         await bucket.put(keyOf(address), bytes, { httpMetadata: { contentType: "image/webp" } });
@@ -234,10 +237,14 @@ export function createPictures({ db, bucket, images }: PictureTools) {
       return { address, width, height };
     },
 
-    /** The stored pictures, newest first: all of them, or those that can be deleted. */
-    async list({ unused = false } = {}): Promise<ListedPicture[]> {
+    /** The stored pictures, newest first: all of them, those that can be deleted, or those that came through one upload link. */
+    async list({ unused = false, uploadToken = null }: { unused?: boolean; uploadToken?: string | null } = {}): Promise<ListedPicture[]> {
       const { results } = await db
-        .prepare(`${LISTED} ${unused ? `WHERE deleting_since IS NOT NULL OR NOT ${IS_USED}` : ""} ORDER BY created_at DESC, rowid DESC`)
+        .prepare(
+          `${LISTED} WHERE (?1 IS NULL OR upload_link = ?1) ${unused ? `AND (deleting_since IS NOT NULL OR NOT ${IS_USED})` : ""}
+            ORDER BY created_at DESC, rowid DESC`,
+        )
+        .bind(uploadToken)
         .all<ListedRow>();
       return results.map(toListed);
     },
@@ -262,7 +269,7 @@ export function createPictures({ db, bucket, images }: PictureTools) {
             .bind(address),
           db
             .prepare("UPDATE pictures SET deleting_since = coalesce(deleting_since, ?2) WHERE address = ?1")
-            .bind(address, new Date().toISOString()),
+            .bind(address, now().toISOString()),
         ])
         .catch(async (error) => {
           await findUnused(address);

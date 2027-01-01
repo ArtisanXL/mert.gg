@@ -41,14 +41,16 @@ async function open(first: URL, fetchElsewhere: FetchElsewhere): Promise<Respons
   throw refuse("The address has more than three redirects.");
 }
 
-function fileNameIn({ pathname }: URL): string | null {
-  const name = pathname.slice(pathname.lastIndexOf("/") + 1);
+/** A file name as it was before it was encoded for an address or a header. Null when it is empty. */
+export function decodedName(name: string): string | null {
   try {
     return decodeURIComponent(name) || null;
   } catch {
     return name;
   }
 }
+
+const fileNameIn = ({ pathname }: URL) => decodedName(pathname.slice(pathname.lastIndexOf("/") + 1));
 
 export async function fetchPicture(address: string, tools: { pictures: Pictures; fetchElsewhere: FetchElsewhere }): Promise<StoredPicture> {
   const url = checked(address);
