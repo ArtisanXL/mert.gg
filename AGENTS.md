@@ -61,7 +61,9 @@ Pictures get on the site only through `src/lib/pictures.ts`. It makes them a sma
 
 A post or page can newly name only a picture that is stored, checked in the batch that saves it (`src/lib/picture-use.ts`). A return or a bring back may name one that is gone, and lists it. Deleting a picture marks its row, then removes the file, clears the cache and removes the row, so a deletion that failed halfway can go on.
 
-Pages are cached for five minutes. A change through the MCP server clears that cache, so it shows at once.
+A schedule (`src/lib/schedules.ts`) holds one or two drafts at the revision that the owner approved. A statement that raises the revision of a draft or deletes it goes in a batch with `removeSchedulesStatement`, placed before it. Every five minutes the cron trigger calls `publishScheduled` (`src/lib/publish-scheduled.ts`). The batch that publishes also marks the schedule as published, so two runs publish once. The schedule then stays until the share images are drawn and the cache is cleared.
+
+Pages are cached for five minutes. A change through the MCP server clears that cache, so it shows at once. `src/worker.ts` is a `WorkerEntrypoint` class that clears it through `ctx.exports`: in a cron run a plain object reports success and clears nothing (#43).
 
 ## Agent skills
 

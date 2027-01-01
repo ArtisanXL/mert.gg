@@ -18,7 +18,7 @@ import {
   addTopic, findTopic, type NewTopic, ORDER_SUBJECT, planNewTopic, planOrder, planTopic, saveOrder, saveTopic,
   type TopicChange, type TopicFields, topicOrder, type TopicState,
 } from "~/lib/save-topic";
-import { publishedIn } from "./content.ts";
+import { getCounterpart, publishedIn } from "./content.ts";
 import { type AppliedDeletion, createDeleting, type Deletion, type DeletionTarget, type TopicReturn } from "./deleting.ts";
 import type { FetchElsewhere } from "./fetch-picture.ts";
 import { addressOf, findPost, type PostAddress, toPostChange, type WantedChange } from "./post-changes.ts";
@@ -28,7 +28,7 @@ import { type Counterpart, whatReadersGet } from "./what-readers-get.ts";
 const LASTS_MINUTES = 60;
 
 const SCHEDULE_NOTE =
-  "It comes out within five minutes of that time. An earlier schedule is replaced. Any change to the draft takes the schedule away.";
+  "It comes out within five minutes of that time. An earlier schedule is replaced. Any change to one of its drafts takes the whole schedule away.";
 
 /** How long one call goes on refreshing. A request may use 30 seconds of CPU time, and one post takes far less than the rest. */
 const REFRESH_SECONDS = 15;
@@ -433,11 +433,23 @@ export function createProposals(
 
     topicOrder: proposeOrder,
 
-    /** Publishes a draft later. `localTime` is a time in Istanbul, such as `2026-06-05T09:00`. */
-    async schedule(draft: PostAddress & { revision: number }, localTime: string) {
+    /**
+     * Publishes a draft later. `localTime` is a time in Istanbul, such as `2026-06-05T09:00`.
+     * With `counterpartRevision` the counterpart comes out at the same moment.
+     */
+    async schedule(
+      { counterpartRevision, ...draft }: PostAddress & { revision: number; counterpartRevision?: number },
+      localTime: string,
+    ) {
       const time = readLocalTime(localTime);
       checkTime(time, now());
       const planned = [await planPublishing(draft, time)];
+      if (counterpartRevision !== undefined) {
+        const counterpart = await getCounterpart(db, draft.locale, draft.slug);
+        if (!counterpart) throw new SaveRefused("invalid", `${addressOf(draft)} has no counterpart. Leave out "counterpartRevision".`);
+        planned.push(await planPublishing({ ...counterpart, revision: counterpartRevision }, time));
+        for (const { linked } of planned) if (linked) linked.status = "published";
+      }
       const posts = [];
       for (const { post, plan, linked } of planned) {
         posts.push({

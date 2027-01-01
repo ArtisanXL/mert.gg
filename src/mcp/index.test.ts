@@ -579,13 +579,24 @@ describe("changing what readers see", () => {
     expect((await use("cancel_schedule", post)).isError).toBe(true);
   });
 
+  it("schedules both languages with a preview of each", async () => {
+    time = new Date("2026-06-01T10:00:00.000Z");
+    const text = { title: "Pair", description: "About it", markdown: "Text" };
+    await use("create_draft", { tr: { ...text, slug: "cift" }, en: { ...text, slug: "pair" } });
+    const { value } = await use("propose_schedule", { locale: "en", slug: "pair", revision: 1, counterpartRevision: 1, time: "2026-06-05T09:00" });
+    expect(value.posts.map(({ preview }: { preview: string }) => preview)).toEqual([
+      "https://mcp.mert.gg/preview/en/pair/?revision=1", "https://mcp.mert.gg/preview/tr/cift/?revision=1",
+    ]);
+    expect(value).not.toHaveProperty("reminder");
+  });
+
   it("says when an edit takes the schedule away", async () => {
     time = new Date("2026-06-01T10:00:00.000Z");
     const post = { locale: "en", slug: "sample-draft", revision: 1 };
     await use("apply_proposal", { proposal: (await use("propose_schedule", { ...post, time: "2026-06-05T09:00" })).value.proposal });
     const { value } = await use("edit_draft", { ...post, changes: { title: "Other" } });
     expect(value.posts[0].unscheduled).toContain("en/sample-draft will not be published on Friday");
-    expect(client.getInstructions()).toMatch(/Any change to a scheduled draft takes its schedule away.*unscheduled, tell the owner/);
+    expect(client.getInstructions()).toMatch(/Any change to a scheduled draft takes its schedule away, also for a counterpart.*unscheduled, tell the owner/);
   });
 
   it("shows all that readers would get from a draft before it is published", async () => {

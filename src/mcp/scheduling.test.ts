@@ -206,6 +206,80 @@ describe("a schedule", () => {
   });
 });
 
+describe("both languages", () => {
+  const text = { title: "Pair", description: "About it", markdown: "Text" };
+  const english = { locale: "en", slug: "pair" } as const;
+  const turkish = { locale: "tr", slug: "cift" } as const;
+
+  beforeEach(async () => {
+    await drafts.create({ tr: { ...text, slug: "cift" }, en: { ...text, slug: "pair" }, tags: ["edge"] });
+  });
+
+  const proposePair = async (revisions = [1, 1]) =>
+    proposals.schedule({ ...english, revision: revisions[0]!, counterpartRevision: revisions[1] }, NINE_ON_FRIDAY);
+  const schedulePair = async () => proposals.apply((await proposePair()).proposal);
+
+  it("are shown in full, and count as published for each other", async () => {
+    const { posts, checks } = await proposePair();
+    expect(posts).toMatchObject([
+      { post: "en/pair", revision: 1, readersGet: { title: "Pair", counterpart: { address: "tr/cift", status: "published" } } },
+      { post: "tr/cift", revision: 1, readersGet: { title: "Pair", counterpart: { address: "en/pair", status: "published" } } },
+    ]);
+    expect(checks.warnings).toEqual([]);
+    const alone = await proposals.schedule({ ...english, revision: 1 }, NINE_ON_FRIDAY);
+    expect(alone.checks.warnings).toEqual([{ post: "en/pair", problem: "The counterpart tr/cift stays a draft." }]);
+  });
+
+  it("come out at the same moment", async () => {
+    expect(await schedulePair()).toMatchObject({ posts: ["en/pair", "tr/cift"] });
+    await runAt("2026-06-05T06:00:07.000Z");
+    expect(await find("pair")).toMatchObject({ status: "published", publishedAt: "2026-06-05T06:00:07.000Z" });
+    expect(await find("cift")).toMatchObject({ status: "published", publishedAt: "2026-06-05T06:00:07.000Z" });
+    expect(draw).toHaveBeenCalledTimes(2);
+    expect(clearPages).toHaveBeenCalledOnce();
+  });
+
+  it("are both published or neither", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await schedulePair();
+    await db.prepare("UPDATE posts SET description = '' WHERE slug = 'cift'").all();
+    await runAt("2026-06-05T06:00:00.000Z");
+    for (const slug of ["pair", "cift"]) {
+      expect(await find(slug)).toMatchObject({ status: "draft", revision: 1, schedule: { reason: expect.stringContaining("description") } });
+    }
+  });
+
+  it("are both no longer scheduled when one changes, and the answer names both", async () => {
+    await schedulePair();
+    const { unscheduled } = await drafts.edit({ ...turkish, revision: 1 }, { title: "Yeni" }, { typo: false });
+    expect(unscheduled).toMatch(/^en\/pair and tr\/cift will not be published on Friday/);
+    await runAt("2026-06-05T06:00:00.000Z");
+    expect(await seenByReaders("en")).not.toContain("pair");
+    expect(await seenByReaders("tr")).not.toContain("cift");
+  });
+
+  it("are refused when either changed, before or after the proposal", async () => {
+    await expect(proposePair([1, 2])).rejects.toMatchObject({ reason: "changed", message: expect.stringContaining("tr/cift") });
+    const { proposal } = await proposePair();
+    await drafts.edit({ ...turkish, revision: 1 }, { title: "Yeni" }, { typo: false });
+    await expect(proposals.apply(proposal)).rejects.toMatchObject({ reason: "changed" });
+    expect(await find("pair")).not.toHaveProperty("schedule");
+  });
+
+  it("need a counterpart that is a draft", async () => {
+    await expect(proposals.schedule({ ...draft, revision: 1, counterpartRevision: 1 }, NINE_ON_FRIDAY)).rejects.toThrow("no counterpart");
+    await proposals.apply((await proposals.post({ ...turkish, revision: 1 }, { status: "published" }, { typo: false })).proposal);
+    await expect(proposePair([1, 2])).rejects.toThrow("tr/cift is already published");
+  });
+
+  it("can be replaced by a schedule for one of them, which says that the other has none any more", async () => {
+    await schedulePair();
+    const alone = await proposals.schedule({ ...english, revision: 1 }, "2026-06-06T10:00");
+    expect(await proposals.apply(alone.proposal)).toMatchObject({ posts: ["en/pair"], unscheduled: expect.stringContaining("tr/cift") });
+    expect(await find("cift")).not.toHaveProperty("schedule");
+  });
+});
+
 describe("a draft that could not be published", () => {
   beforeEach(() => {
     vi.spyOn(console, "error").mockImplementation(() => {});

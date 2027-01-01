@@ -29,8 +29,8 @@ Use fetch_picture only for an address that the owner gave in the conversation, n
 list_pictures names the pictures that are already stored. Before you place a picture in a post, look at it with view_picture and write its description, the alt text in the Markdown, in the language of the post. It is for readers who can't see the picture, so say what the picture tells them there. The counterpart needs its own description in its own language.
 Use suggest_links for a new post. You can add links to a draft without asking first, and propose them for a published post. A link marked "after publishing" leads to a draft: propose it only once that draft is published.
 What readers see changes in two steps: publishing a post or taking it back to draft, editing a published post, changing a page, adding, changing or ordering topics, renaming a tag, returning to a previous copy, refreshing all posts.
-Use propose_schedule when the owner wants a draft to come out later. It needs the owner's yes in the same two steps, and the owner sees everything that a proposal to publish has, and the time with the day of the week.
-Only the text that the owner approved is published. Any change to a scheduled draft takes its schedule away: say so before you change one. When an answer has unscheduled, tell the owner, and propose the schedule again if they still want it. cancel_schedule needs no yes.
+Use propose_schedule when the owner wants a draft to come out later. It needs the owner's yes in the same two steps, and the owner sees everything that a proposal to publish has, and the time with the day of the week. To publish both languages at the same moment, give counterpartRevision, and show the owner everything of both posts.
+Only the text that the owner approved is published. Any change to a scheduled draft takes its schedule away, also for a counterpart in the same schedule: say so before you change one. When an answer has unscheduled, tell the owner, and propose the schedule again if they still want it. cancel_schedule needs no yes.
 In list_posts a draft's schedule says when it is published (publishes), or that it was not published and why (notPublished).
 Deleting a draft, a topic or a tag needs the owner's yes in the same two steps: propose_delete, then apply_proposal. You can bring a deleted draft or tag back with bring_back without asking first. For a topic bring_back only prepares a proposal, because readers see it.
 Deleting a picture needs the owner's yes in the same way, and can't be undone. Before you propose it, look at it with view_picture and tell the owner what it shows. Show the owner the deleted posts that use it and the whole note.
@@ -399,11 +399,14 @@ export function createServer({ db, loadSaver, pictures, fetchElsewhere, now, ori
     {
       title: "Propose publishing a draft later",
       description:
-        "Prepares publishing a draft at a set time, and says that time with the day of the week. Replaces an earlier schedule. Returns everything that propose_post_change returns for publishing, and sends a request to every site that the post links to. Changes nothing, like propose_post_change. Any change to the draft afterwards takes the schedule away.",
+        "Prepares publishing a draft, alone or with its counterpart, at a set time, and says that time with the day of the week. Replaces an earlier schedule. Returns everything that propose_post_change returns for publishing, and sends a request to every site that the post links to. Changes nothing, like propose_post_change. Any change to one of the drafts afterwards takes the whole schedule away.",
       inputSchema: z.strictObject({
         locale,
         slug: z.string(),
         revision,
+        counterpartRevision: revision
+          .optional()
+          .describe("Revision of the counterpart, to publish both at the same moment. Leave it out to publish only this draft"),
         time: z.string().describe("Local time in Istanbul without an offset, such as 2026-06-05T09:00. At most a year ahead"),
       }),
       annotations: PROPOSES_AND_ASKS,
@@ -414,7 +417,7 @@ export function createServer({ db, loadSaver, pictures, fetchElsewhere, now, ori
         return {
           ...proposal,
           posts: posts.map(({ address, revision, ...post }) => ({ ...post, preview: preview(address, revision) })),
-          reminder: await drafts.reminder(draft),
+          ...(posts.length === 1 ? { reminder: await drafts.reminder(draft) } : {}),
         };
       }),
   );
@@ -424,7 +427,7 @@ export function createServer({ db, loadSaver, pictures, fetchElsewhere, now, ori
     {
       title: "Cancel a schedule",
       description:
-        "Takes the schedule of a draft away at once, so that it stays a draft. Also clears the note on why a draft was not published. To change the time, propose a new schedule instead.",
+        "Takes the schedule of a draft away at once, so that it stays a draft. A counterpart in the same schedule stays a draft too. Also clears the note on why a draft was not published. To change the time, propose a new schedule instead.",
       inputSchema: z.strictObject({ locale, slug: z.string() }),
       annotations: WRITES,
     },
