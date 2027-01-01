@@ -51,28 +51,34 @@ export async function findPost(db: D1Database, address: PostAddress): Promise<Fo
 }
 
 /**
- * The key that links to a post. When the post has none yet it is returned too, to be saved with the other one.
+ * The key that links to a post. The post is returned too when it has to be saved with the other one: when it has no
+ * key yet, and when it is a draft that gets a new counterpart, which takes its schedule away. `linkedBy` is the key of
+ * the other one, if that has any.
  * `approved` says that the owner sees the change first, so it may be one that readers notice.
  */
 export async function linkTo(
   db: D1Database,
   address: PostAddress,
-  { approved }: { approved: boolean },
+  { approved, linkedBy = null }: { approved: boolean; linkedBy?: string | null },
 ): Promise<{ key: string; counterpart?: PostRef }> {
   const post = await findPost(db, address);
-  if (post.translationKey) return { key: post.translationKey };
+  const counterpart = { id: post.id, revision: post.revision };
+  if (post.translationKey) {
+    const getsNewOne = post.status === "draft" && post.translationKey !== linkedBy;
+    return { key: post.translationKey, ...(getsNewOne ? { counterpart } : {}) };
+  }
   if (post.status === "published" && !approved) {
     throw new SaveRefused(
       "invalid",
       `${addressOf(address)} is published and not linked to any post. Linking it changes what readers see: use propose_post_change on it, with the other post as its counterpart.`,
     );
   }
-  return { key: crypto.randomUUID(), counterpart: { id: post.id, revision: post.revision } };
+  return { key: crypto.randomUUID(), counterpart };
 }
 
 export async function toPostChange(
   db: D1Database,
-  { locale, markdown }: { locale: Locale; markdown: string },
+  { locale, markdown, translationKey }: { locale: Locale; markdown: string; translationKey: string | null },
   { counterpart, replacements, ...fields }: WantedChange,
   approval: { approved: boolean },
 ): Promise<{ change: PostChange; counterpart?: PostRef }> {
@@ -80,7 +86,7 @@ export async function toPostChange(
     if (fields.markdown !== undefined) throw new SaveRefused("invalid", 'Give either "markdown" or "replacements", not both.');
     fields.markdown = replaceInText(markdown, replacements);
   }
-  const link = counterpart ? await linkTo(db, { locale: otherLocale(locale), slug: counterpart }, approval) : undefined;
+  const link = counterpart ? await linkTo(db, { locale: otherLocale(locale), slug: counterpart }, { ...approval, linkedBy: translationKey }) : undefined;
   return {
     change: { ...fields, translationKey: counterpart === null ? null : link?.key },
     counterpart: link?.counterpart,

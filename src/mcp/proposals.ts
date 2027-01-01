@@ -6,19 +6,19 @@
 import { createTwoFilesPatch, OMIT_HEADERS } from "diff";
 import { type Locale, LOCALES } from "~/i18n";
 import { FEATURED_ON_HOME } from "~/lib/posts";
-import type { Rendered } from "~/lib/markdown";
 import { missingPictures, picturesInPage } from "~/lib/picture-use";
 import type { Pictures } from "~/lib/pictures";
 import {
   POST_JSON, type PostChange, type PostRef, type PostSaver, type PostState, SaveRefused, type SavedPost, type Status,
 } from "~/lib/save-post";
 import { changeText, findNewPictures, findPage, type PageChange, type PageSlug, type PageState, type PageTexts, planPage, savePage } from "~/lib/save-page";
+import { addSchedule, checkTime, readLocalTime, timeInWords } from "~/lib/schedules";
 import { findTag, findTagById, planTag, renameTag, type TagState } from "~/lib/save-tag";
 import {
   addTopic, findTopic, type NewTopic, ORDER_SUBJECT, planNewTopic, planOrder, planTopic, saveOrder, saveTopic,
   type TopicChange, type TopicFields, topicOrder, type TopicState,
 } from "~/lib/save-topic";
-import { publishedIn } from "./content.ts";
+import { getCounterpart, publishedIn } from "./content.ts";
 import { type AppliedDeletion, createDeleting, type Deletion, type DeletionTarget, type TopicReturn } from "./deleting.ts";
 import type { FetchElsewhere } from "./fetch-picture.ts";
 import { addressOf, findPost, type PostAddress, toPostChange, type WantedChange } from "./post-changes.ts";
@@ -26,6 +26,9 @@ import { checkBeforePublishing } from "./publish-checks.ts";
 import { type Counterpart, whatReadersGet } from "./what-readers-get.ts";
 
 const LASTS_MINUTES = 60;
+
+const SCHEDULE_NOTE =
+  "It comes out within five minutes of that time. An earlier schedule is replaced. Any change to one of its drafts takes the whole schedule away.";
 
 /** How long one call goes on refreshing. A request may use 30 seconds of CPU time, and one post takes far less than the rest. */
 const REFRESH_SECONDS = 15;
@@ -40,6 +43,7 @@ type Stored =
   | { kind: "topic order"; before: string[]; after: string[] }
   | Deletion
   | TopicReturn
+  | { kind: "schedule"; posts: PostRef[]; publishAt: string }
   /** The posts that are still to be done. */
   | { kind: "refresh"; posts: number[] };
 
@@ -51,6 +55,7 @@ export type Applied =
   | ({ kind: "tag"; tag: string } & Awaited<ReturnType<PostSaver["tagRenamed"]>>)
   | { kind: "page"; page: PageSlug; pageCache: SavedPost["pageCache"]; missingPictures?: string[] }
   | { kind: "topic"; topic: string; pageCache: SavedPost["pageCache"] }
+  | { kind: "schedule"; posts: string[]; publishes: string; unscheduled?: string }
   | { kind: "topic order"; order: string[]; pageCache: SavedPost["pageCache"] }
   | { kind: "refresh"; refreshed: number; failed: string[]; left: number; pageCache: SavedPost["pageCache"]; next?: string };
 
@@ -61,6 +66,8 @@ interface Copy {
   body: string;
   created_at: string;
 }
+
+type Plan = Awaited<ReturnType<PostSaver["planChange"]>>;
 
 const PLAIN_FIELDS = ["status", "slug", "title", "description", "tags", "featured", "noindex", "canonical", "image"] as const;
 
@@ -152,6 +159,17 @@ export function createProposals(
       .first<string>("address");
   }
 
+  async function addressesOf(posts: PostRef[]): Promise<string[]> {
+    const { results } = await db
+      .prepare(
+        `SELECT p.locale || '/' || p.slug AS address
+           FROM json_each(?1) wanted JOIN posts p ON p.id = json_extract(wanted.value, '$.id') ORDER BY wanted.key`,
+      )
+      .bind(JSON.stringify(posts))
+      .all<{ address: string }>();
+    return results.map(({ address }) => address);
+  }
+
   /** How a post differs from what readers saw before it was taken back to draft. */
   async function sinceLastPublished(id: number, after: PostState, counterpart: string | null) {
     const copy = await db
@@ -190,18 +208,45 @@ export function createProposals(
     return comesOn.length + dropsOff.length > 0 ? { featuredOnHomePage: { comesOn, dropsOff } } : {};
   }
 
-  /** Everything that would go out, and what looks wrong with it. */
-  async function beforePublishing(post: PostState, rendered: Rendered, counterpart: Counterpart | null) {
+  /** How a post changes, and what follows from it. `when` says when that is. */
+  async function shownChange(id: number, { before, after, drawAgain }: Plan, linked: Counterpart | null, when: string) {
+    const difference = fieldDifference(before, after);
+    if (before.translationKey !== after.translationKey) {
+      difference.counterpart = {
+        from: (await linkedTo(before.translationKey, id))?.address ?? null,
+        to: linked?.address ?? null,
+      };
+    }
     return {
-      readersGet: await whatReadersGet(db, post, rendered, counterpart),
-      checks: await checkBeforePublishing(db, [{ post, html: rendered.html, counterpart }], fetchElsewhere),
+      post: addressOf(before),
+      difference,
+      publishDate: before.publishedAt === after.publishedAt ? `stays ${after.publishedAt}` : `is set when ${when}`,
+      revisedDate:
+        after.revisedAt === null ? "none" : before.revisedAt === after.revisedAt ? `stays ${after.revisedAt}` : `moves to when ${when}`,
+      shareImage: drawAgain ? "is drawn again" : "stays",
+      ...(await homePage(id, before, after)),
     };
   }
+
+  /** Everything that publishing a post would put out. */
+  async function shownToReaders(id: number, { before, after, rendered }: Plan, linked: Counterpart | null) {
+    return {
+      readersGet: await whatReadersGet(db, after, rendered, linked),
+      ...(before.firstPublishedAt ? { sinceLastPublished: await sinceLastPublished(id, after, linked?.address ?? null) } : {}),
+    };
+  }
+
+  const check = (posts: { plan: Plan; linked: Counterpart | null }[]) =>
+    checkBeforePublishing(
+      db,
+      posts.map(({ plan: { after, rendered }, linked }) => ({ post: after, html: rendered.html, counterpart: linked })),
+      fetchElsewhere,
+    );
 
   async function proposePost(proposed: Extract<Stored, { kind: "post" }>) {
     const { post, change, revised, counterpart, isReturn } = proposed;
     const plan = await (await loadSaver()).planChange(post, change, { revised, isReturn });
-    const { before, after, drawAgain, rendered } = plan;
+    const { before, after } = plan;
     const publishes = before.status === "draft" && after.status === "published";
     const unseen = PREVIEWED_FIELDS.filter((field) => !same(before[field], after[field]));
     if (publishes && unseen.length > 0) {
@@ -216,28 +261,22 @@ export function createProposals(
           .bind(counterpart.id)
           .first<Counterpart>()
       : await linkedTo(after.translationKey, post.id);
-    const difference = fieldDifference(before, after);
-    if (before.translationKey !== after.translationKey) {
-      difference.counterpart = {
-        from: (await linkedTo(before.translationKey, post.id))?.address ?? null,
-        to: linked?.address ?? null,
-      };
-    }
     return {
       ...(await store(proposed)),
-      post: addressOf(before),
-      difference,
-      publishDate: before.publishedAt === after.publishedAt ? `stays ${after.publishedAt}` : "is set when this is applied",
-      revisedDate:
-        after.revisedAt === null ? "none" : before.revisedAt === after.revisedAt ? `stays ${after.revisedAt}` : "moves to when this is applied",
-      shareImage: drawAgain ? "is drawn again" : "stays",
+      ...(await shownChange(post.id, plan, linked, "this is applied")),
       ...gone(plan.missingPictures),
-      ...(await homePage(post.id, before, after)),
-      ...(publishes ? await beforePublishing(after, rendered, linked) : {}),
-      ...(publishes && before.firstPublishedAt
-        ? { sinceLastPublished: await sinceLastPublished(post.id, after, linked?.address ?? null) }
-        : {}),
+      ...(publishes ? { ...(await shownToReaders(post.id, plan, linked)), checks: await check([{ plan, linked }]) } : {}),
     };
+  }
+
+  /** The draft that is to be published at a time, as it would then be. `together` says that its counterpart is too. */
+  async function planPublishing({ revision, ...address }: PostAddress & { revision: number }, at: Date, together: boolean) {
+    const { id, status, translationKey } = await findPost(db, address);
+    if (status === "published") throw new SaveRefused("invalid", `${addressOf(address)} is already published.`);
+    const post = { id, revision };
+    const plan = await (await loadSaver()).planChange(post, { status: "published" }, { revised: false, at });
+    const linked = await linkedTo(translationKey, id);
+    return { post, plan, linked: linked && together ? { ...linked, status: "published" as const } : linked };
   }
 
   async function proposeTag(before: TagState, names: { tr?: string; en?: string }) {
@@ -369,7 +408,7 @@ export function createProposals(
       if (post.status === "draft" && status !== "published") {
         throw new SaveRefused("invalid", `${addressOf(address)} is a draft. Use edit_draft, or publish it with "status".`);
       }
-      const { change, counterpart } = await toPostChange(db, { ...address, markdown: post.markdown }, wanted, { approved: true });
+      const { change, counterpart } = await toPostChange(db, { ...post, ...address }, wanted, { approved: true });
       return proposePost({ kind: "post", post: { id: post.id, revision }, change: { ...change, status }, revised: !typo, counterpart });
     },
 
@@ -394,6 +433,41 @@ export function createProposals(
     },
 
     topicOrder: proposeOrder,
+
+    /**
+     * Publishes a draft later. `localTime` is a time in Istanbul, such as `2026-06-05T09:00`.
+     * With `counterpartRevision` the counterpart comes out at the same moment.
+     */
+    async schedule(
+      { counterpartRevision, ...draft }: PostAddress & { revision: number; counterpartRevision?: number },
+      localTime: string,
+    ) {
+      const time = readLocalTime(localTime);
+      checkTime(time, now());
+      const together = counterpartRevision !== undefined;
+      const publishing = [await planPublishing(draft, time, together)];
+      if (together) {
+        const counterpart = await getCounterpart(db, draft.locale, draft.slug);
+        if (!counterpart) throw new SaveRefused("invalid", `${addressOf(draft)} has no counterpart. Leave out "counterpartRevision".`);
+        publishing.push(await planPublishing({ ...counterpart, revision: counterpartRevision }, time, together));
+      }
+      const posts = [];
+      for (const { post, plan, linked } of publishing) {
+        posts.push({
+          address: { locale: plan.after.locale, slug: plan.after.slug },
+          revision: post.revision,
+          ...(await shownChange(post.id, plan, linked, "it is published")),
+          ...(await shownToReaders(post.id, plan, linked)),
+        });
+      }
+      return {
+        ...(await store({ kind: "schedule", posts: publishing.map(({ post }) => post), publishAt: time.toISOString() })),
+        publishes: timeInWords(time),
+        posts,
+        checks: await check(publishing),
+        note: SCHEDULE_NOTE,
+      };
+    },
 
     async deletion(target: DeletionTarget) {
       const { deletion, shown } = await deleting.plan(target);
@@ -488,6 +562,11 @@ export function createProposals(
       }
       if (change.kind === "bring back topic") {
         return { kind: "topic", topic: await deleting.applyTopicReturn(change, alongside), pageCache: await saver.clearPages() };
+      }
+      if (change.kind === "schedule") {
+        checkTime(new Date(change.publishAt), now());
+        const addresses = await addressesOf(change.posts);
+        return { kind: "schedule", posts: addresses, publishes: timeInWords(change.publishAt), ...(await addSchedule(db, change, alongside)) };
       }
       if (change.kind === "tag") {
         await renameTag(db, change.tag, alongside);

@@ -16,6 +16,7 @@ import type { Render } from "./markdown.ts";
 import {
   missingPictures, missingPicturesStatement, newIn, pictureProblem, picturesAreThereStatement, picturesInPost,
 } from "./picture-use.ts";
+import { type RemovedSchedule, removeSchedulesStatement, unscheduled } from "./schedules.ts";
 import type { OgRenderInput } from "./share-image-drawing.ts";
 import { shareImageKey, TAGS_ON_IMAGE } from "./share-image.ts";
 
@@ -58,6 +59,8 @@ export interface SavedPost extends PostRef {
   pageCache: Outcome;
   /** Pictures that the post names and that are gone. Only after a return or a bring back, which may name them. */
   missingPictures?: string[];
+  /** Says that saving this took a schedule away, and from which posts. */
+  unscheduled?: string;
 }
 
 export interface SavingTools {
@@ -68,6 +71,14 @@ export interface SavingTools {
   /** Drops the cached pages. Throws when that fails. */
   clearPages: () => Promise<void>;
   now?: () => Date;
+}
+
+interface ChangeOptions {
+  revised: boolean;
+  isReturn?: boolean;
+  counterpart?: PostRef;
+  /** When the change is made. Now, unless it is given. */
+  at?: Date;
 }
 
 export type RefusalReason = "invalid" | "missing" | "changed" | "address taken";
@@ -134,6 +145,8 @@ const fieldsOf = (post: PostFields): PostFields => ({
   image: post.image,
 });
 
+const showsDrawnImage = ({ status, image }: PostState) => status === "published" && !image;
+
 const gone = (pictures: { address: string }[]): Pick<SavedPost, "missingPictures"> =>
   pictures.length > 0 ? { missingPictures: pictures.map(({ address }) => address) } : {};
 
@@ -184,6 +197,15 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
          RETURNING (SELECT slug FROM tags WHERE id = tag_id) AS slug`,
       )
       .bind(locale, slug, JSON.stringify(tags));
+
+  /** What a post says now, or undefined when it is gone. */
+  async function readPost(id: number): Promise<{ revision: number; post: PostState } | undefined> {
+    const row = await db
+      .prepare(`SELECT p.revision, ${POST_JSON} AS body FROM posts p WHERE p.id = ?1`)
+      .bind(id)
+      .first<{ revision: number; body: string }>();
+    return row ? { revision: row.revision, post: JSON.parse(row.body) as PostState } : undefined;
+  }
 
   async function drawShareImage(locale: Locale, post: PostFields): Promise<Outcome> {
     try {
@@ -348,8 +370,9 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
     { counterpart }: { counterpart?: PostRef } = {},
   ): Promise<SavedPost[]> {
     const prepared = await Promise.all(drafts.map(({ locale, draft }) => prepareDraft(locale, draft)));
-    const results = await db
-      .batch<{ id: number }>([
+    const [removed, ...results] = await db
+      .batch<unknown>([
+        removeSchedulesStatement(db, counterpart ? [counterpart.id] : []),
         ...prepared.map(({ insert }) => insert),
         ...prepared.flatMap(({ after }) => after),
         ...linkStatements(counterpart, prepared[0]?.translationKey ?? null),
@@ -363,8 +386,9 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
         throw refusal(error, { changed: "The counterpart", taken: await takenAddress(prepared) });
       });
     return prepared.map(({ locale, slug }, i) => ({
-      id: results[i]!.results[0]!.id, revision: 1, locale, slug, status: "draft",
+      id: (results[i]!.results[0] as { id: number }).id, revision: 1, locale, slug, status: "draft",
       publishedAt: null, revisedAt: null, shareImage: "not needed", pageCache: "not needed",
+      ...(i === 0 ? unscheduled(removed!.results as RemovedSchedule[]) : {}),
     }));
   }
 
@@ -376,7 +400,7 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
   async function planChange(
     { id, revision }: PostRef,
     change: PostChange,
-    { revised, isReturn = false }: { revised: boolean; isReturn?: boolean },
+    { revised, isReturn = false, at = now() }: Omit<ChangeOptions, "counterpart">,
   ) {
     const row = await db
       .prepare(`SELECT p.revision, p.content_html AS html, ${POST_JSON} AS body FROM posts p WHERE p.id = ?1`)
@@ -407,7 +431,7 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
     const newPictures = isReturn ? [] : newIn(pictures, picturesInPost({ ...before, html: row.html }));
     await checkPictures(db, newPictures);
 
-    const time = now().toISOString();
+    const time = at.toISOString();
     const firstTime = status === "published" && !before.firstPublishedAt;
     const saysMore =
       revised &&
@@ -435,6 +459,55 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
     };
   }
 
+  /**
+   * Checks a change and prepares the statements that save it, for a batch of their own or together with others.
+   *
+   * The first statement returns the pictures that the post names and that are gone, the second the schedules that it removes.
+   */
+  async function prepareChange(ref: PostRef, change: PostChange, { revised, isReturn, counterpart, at }: ChangeOptions) {
+    const { id } = ref;
+    const plan = await planChange(ref, change, { revised, isReturn, at });
+    const { before, after: post, rendered: { html }, pictures, newPictures } = plan;
+    const { locale } = post;
+    const address = `${locale}/${before.slug}`;
+    return {
+      plan,
+      changed: counterpart ? `${address} or its counterpart` : address,
+      taken: `${locale}/${post.slug}`,
+      statements: [
+        missingPicturesStatement(db, pictures),
+        removeSchedulesStatement(db, counterpart ? [id, counterpart.id] : [id]),
+        picturesAreThereStatement(db, newPictures),
+        copyStatement(ref),
+        db
+          .prepare(
+            `UPDATE posts SET slug = ?2, title = ?3, description = ?4, content_md = ?5, content_html = ?6,
+               word_count = ?7, translation_key = ?8, is_featured = ?9, noindex = ?10, canonical_url = ?11,
+               image = ?12, status = ?13, published_at = ?14, revised_at = ?15, first_published_at = ?16,
+               revision = revision + 1, updated_at = CURRENT_TIMESTAMP
+             WHERE id = ?1`,
+          )
+          .bind(
+            id, post.slug, post.title, post.description, post.markdown, html, countWords(post.markdown),
+            post.translationKey, Number(post.featured), Number(post.noindex), post.canonical, post.image,
+            post.status, post.publishedAt, post.revisedAt, post.firstPublishedAt,
+          ),
+        db.prepare("DELETE FROM post_tags WHERE post_id = ?1").bind(id),
+        tagStatement(locale, post),
+        tagsExistStatement(db, post.tags),
+        oneCounterpartStatement(locale, post),
+        addressIsFreeStatement(db, locale, post.slug),
+        ...linkStatements(counterpart, post.translationKey),
+      ],
+      /** After the batch was stopped: says so when something that the post needs went away in the meantime. */
+      async refuseWhatIsGone(): Promise<void> {
+        if (post.slug !== before.slug) await checkAddress(locale, post.slug);
+        await refuseMissingTags(db, post.tags);
+        await checkPictures(db, newPictures);
+      },
+    };
+  }
+
   return {
     createDrafts,
     planChange,
@@ -450,59 +523,63 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
      * `alongside` is saved together with the change, or not at all.
      */
     async change(
-      { id, revision }: PostRef,
+      ref: PostRef,
       change: PostChange,
-      { revised, isReturn = false, counterpart, alongside = [] }:
-        { revised: boolean; isReturn?: boolean; counterpart?: PostRef; alongside?: D1PreparedStatement[] },
+      { alongside = [], ...how }: ChangeOptions & { alongside?: D1PreparedStatement[] },
     ): Promise<SavedPost> {
-      const plan = await planChange({ id, revision }, change, { revised, isReturn });
-      const { before, after: post, drawAgain, rendered: { html }, pictures, newPictures } = plan;
+      const prepared = await prepareChange(ref, change, how);
+      const { before, after: post, drawAgain } = prepared.plan;
       const { locale, status, publishedAt, revisedAt } = post;
-      const address = `${locale}/${before.slug}`;
-
-      const [missing] = await db
-        .batch<{ address: string }>([
-          missingPicturesStatement(db, pictures),
-          picturesAreThereStatement(db, newPictures),
-          copyStatement({ id, revision }),
-          db
-            .prepare(
-              `UPDATE posts SET slug = ?2, title = ?3, description = ?4, content_md = ?5, content_html = ?6,
-                 word_count = ?7, translation_key = ?8, is_featured = ?9, noindex = ?10, canonical_url = ?11,
-                 image = ?12, status = ?13, published_at = ?14, revised_at = ?15, first_published_at = ?16,
-                 revision = revision + 1, updated_at = CURRENT_TIMESTAMP
-               WHERE id = ?1`,
-            )
-            .bind(
-              id, post.slug, post.title, post.description, post.markdown, html, countWords(post.markdown),
-              post.translationKey, Number(post.featured), Number(post.noindex), post.canonical, post.image,
-              status, publishedAt, revisedAt, post.firstPublishedAt,
-            ),
-          db.prepare("DELETE FROM post_tags WHERE post_id = ?1").bind(id),
-          tagStatement(locale, post),
-          tagsExistStatement(db, post.tags),
-          oneCounterpartStatement(locale, post),
-          addressIsFreeStatement(db, locale, post.slug),
-          ...linkStatements(counterpart, post.translationKey),
-          ...alongside,
-        ])
+      const [missing, removed] = await db
+        .batch<unknown>([...prepared.statements, ...alongside])
         .catch(async (error) => {
-          if (post.slug !== before.slug) await checkAddress(locale, post.slug);
-          await refuseMissingTags(db, post.tags);
-          await checkPictures(db, newPictures);
-          throw refusal(error, {
-            changed: counterpart ? `${address} or its counterpart` : address,
-            taken: `${locale}/${post.slug}`,
-          });
+          await prepared.refuseWhatIsGone();
+          throw refusal(error, prepared);
         });
 
       const shareImage = drawAgain ? await drawShareImage(locale, post) : "not needed";
       const visible = status === "published" || before.status === "published";
       return {
-        id, revision: revision + 1, locale, slug: post.slug, status, publishedAt, revisedAt, shareImage,
+        id: ref.id, revision: ref.revision + 1, locale, slug: post.slug, status, publishedAt, revisedAt, shareImage,
         pageCache: visible ? await clear() : "not needed",
-        ...(isReturn ? gone(missing!.results) : {}),
+        ...(how.isReturn ? gone(missing!.results as { address: string }[]) : {}),
+        ...unscheduled(removed!.results as RemovedSchedule[]),
       };
+    },
+
+    /**
+     * Publishes drafts at the same moment: all of them or none. `first` goes before that in the same batch.
+     *
+     * It draws no share images and leaves the cached pages, for `drawShareImage` and `clearPages`.
+     */
+    async publish(posts: PostRef[], first: D1PreparedStatement[]): Promise<void> {
+      const at = now();
+      const prepared = await Promise.all(
+        posts.map((post) => prepareChange(post, { status: "published" }, { revised: false, at })),
+      );
+      await db.batch([...first, ...prepared.flatMap(({ statements }) => statements)]).catch(async (error) => {
+        for (const { refuseWhatIsGone } of prepared) await refuseWhatIsGone();
+        throw refusal(error, { changed: prepared.map(({ changed }) => changed).join(" or ") });
+      });
+    },
+
+    /**
+     * Draws the share image of a post as it is now. A post that readers can't see or with an own image needs none.
+     * It has failed when the post was saved in the meantime, because the picture may then say something old.
+     */
+    async drawShareImage(id: number): Promise<Outcome> {
+      try {
+        const found = await readPost(id);
+        if (!found || !showsDrawnImage(found.post)) return "not needed";
+        const { revision, post } = found;
+        const outcome = await drawShareImage(post.locale, post);
+        const since = await readPost(id);
+        if (!since) return await removeShareImage(post.locale, post.slug);
+        return since.revision === revision ? outcome : "failed";
+      } catch (error) {
+        console.error(error);
+        return "failed";
+      }
     },
 
     /**
@@ -512,7 +589,8 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
      */
     async deleteDraft({ id, revision }: PostRef, alongside: D1PreparedStatement[] = []) {
       const results = await db
-        .batch<{ locale: Locale; slug: string; copy: number; wasPublished: number }>([
+        .batch<unknown>([
+          removeSchedulesStatement(db, [id]),
           db
             .prepare(
               `INSERT INTO previous_copies (kind, subject, body)
@@ -533,12 +611,14 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
         .catch((error) => {
           throw refusal(error, { changed: "The draft" });
         });
-      const { locale, slug, copy, wasPublished } = results[3]!.results[0]!;
+      const { locale, slug, copy, wasPublished } = results[4]!.results[0] as
+        { locale: Locale; slug: string; copy: number; wasPublished: number };
       return {
         address: `${locale}/${slug}`,
         copy,
         shareImage: await removeShareImage(locale, slug),
         pageCache: wasPublished ? await clear() : ("not needed" as const),
+        ...unscheduled(results[0]!.results as RemovedSchedule[]),
       };
     },
 
@@ -601,19 +681,16 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
      * A post that is saved at the same time gets both from that save, so this leaves it alone.
      */
     async refresh(id: number): Promise<{ address: string; outcome: "done" | "failed" } | undefined> {
-      const row = await db
-        .prepare(`SELECT p.revision, ${POST_JSON} AS body FROM posts p WHERE p.id = ?1`)
-        .bind(id)
-        .first<{ revision: number; body: string }>();
-      if (!row) return undefined;
-      const post = JSON.parse(row.body) as PostState;
+      const found = await readPost(id);
+      if (!found) return undefined;
+      const { revision, post } = found;
       const address = `${post.locale}/${post.slug}`;
       try {
         const updated = await db
           .prepare("UPDATE posts SET content_html = ?3 WHERE id = ?1 AND revision = ?2 RETURNING id")
-          .bind(id, row.revision, (await render(post.markdown)).html)
+          .bind(id, revision, (await render(post.markdown)).html)
           .first();
-        const hasDrawnImage = post.status === "published" && !post.image;
+        const hasDrawnImage = showsDrawnImage(post);
         const outcome = updated && hasDrawnImage ? await drawShareImage(post.locale, post) : "done";
         return { address, outcome: outcome === "failed" ? "failed" : "done" };
       } catch (error) {

@@ -144,11 +144,11 @@ describe("tools", () => {
       "get_page", "get_post", "list_pages", "list_pictures", "list_posts", "list_previous_copies", "list_tags", "list_topics", "search_posts", "suggest_links", "view_picture",
     ]);
     expect(names(({ readOnlyHint, destructiveHint }) => !readOnlyHint && destructiveHint === false)).toEqual([
-      "add_tag", "bring_back", "create_draft", "create_upload_link", "edit_draft", "propose_delete", "propose_new_topic", "propose_page_change", "propose_post_change", "propose_refresh", "propose_return", "propose_tag_names",
+      "add_tag", "bring_back", "cancel_schedule", "create_draft", "create_upload_link", "edit_draft", "propose_delete", "propose_new_topic", "propose_page_change", "propose_post_change", "propose_refresh", "propose_return", "propose_schedule", "propose_tag_names",
       "propose_topic_change", "propose_topic_order",
     ]);
     expect(names(({ readOnlyHint, destructiveHint }) => !readOnlyHint && destructiveHint !== false)).toEqual(["apply_proposal", "fetch_picture"]);
-    expect(names(({ openWorldHint }) => openWorldHint !== false)).toEqual(["fetch_picture", "propose_post_change"]);
+    expect(names(({ openWorldHint }) => openWorldHint !== false)).toEqual(["fetch_picture", "propose_post_change", "propose_schedule"]);
   });
 
   it("list posts, drafts included", async () => {
@@ -554,6 +554,49 @@ describe("changing what readers see", () => {
     });
     expect((await use("get_post", post)).value).toMatchObject({ status: "published", revision: 2 });
     expect(await use("apply_proposal", { proposal: value.proposal })).toMatchObject({ isError: true, value: expect.stringContaining("already applied") });
+  });
+
+  it("schedules a draft in two steps, and cancels that in one", async () => {
+    time = new Date("2026-06-01T10:00:00.000Z");
+    const post = { locale: "en", slug: "sample-draft" };
+    const { value } = await use("propose_schedule", { ...post, revision: 1, time: "2026-06-05T09:00" });
+    expect(value).toMatchObject({
+      publishes: expect.stringContaining("Friday"),
+      posts: [{
+        post: "en/sample-draft", difference: { status: { from: "draft", to: "published" } }, publishDate: "is set when it is published",
+        readersGet: { title: expect.any(String) }, preview: "https://mcp.mert.gg/preview/en/sample-draft/?revision=1",
+      }],
+      checks: { warnings: expect.arrayContaining([expect.objectContaining({ post: "en/sample-draft" })]) },
+    });
+    const scheduled = async () => (await use("list_posts", { status: "draft" })).value[0].schedule;
+    expect(await scheduled()).toBeUndefined();
+    expect((await use("apply_proposal", { proposal: value.proposal })).value).toEqual({
+      kind: "schedule", posts: ["en/sample-draft"], publishes: value.publishes,
+    });
+    expect(await scheduled()).toEqual({ publishes: value.publishes });
+    expect((await use("cancel_schedule", post)).value).toEqual({ cancelled: { time: value.publishes, posts: ["en/sample-draft"] } });
+    expect(await scheduled()).toBeUndefined();
+    expect((await use("cancel_schedule", post)).isError).toBe(true);
+  });
+
+  it("schedules both languages with a preview of each", async () => {
+    time = new Date("2026-06-01T10:00:00.000Z");
+    const text = { title: "Pair", description: "About it", markdown: "Text" };
+    await use("create_draft", { tr: { ...text, slug: "cift" }, en: { ...text, slug: "pair" } });
+    const { value } = await use("propose_schedule", { locale: "en", slug: "pair", revision: 1, counterpartRevision: 1, time: "2026-06-05T09:00" });
+    expect(value.posts.map(({ preview }: { preview: string }) => preview)).toEqual([
+      "https://mcp.mert.gg/preview/en/pair/?revision=1", "https://mcp.mert.gg/preview/tr/cift/?revision=1",
+    ]);
+    expect(value).not.toHaveProperty("reminder");
+  });
+
+  it("says when an edit takes the schedule away", async () => {
+    time = new Date("2026-06-01T10:00:00.000Z");
+    const post = { locale: "en", slug: "sample-draft", revision: 1 };
+    await use("apply_proposal", { proposal: (await use("propose_schedule", { ...post, time: "2026-06-05T09:00" })).value.proposal });
+    const { value } = await use("edit_draft", { ...post, changes: { title: "Other" } });
+    expect(value.posts[0].unscheduled).toContain("en/sample-draft will not be published on Friday");
+    expect(client.getInstructions()).toMatch(/Any change to a scheduled draft takes its schedule away, also for a counterpart.*unscheduled, tell the owner/);
   });
 
   it("shows all that readers would get from a draft before it is published", async () => {

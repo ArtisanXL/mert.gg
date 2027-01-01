@@ -10,10 +10,10 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
-import config from "../cloudflare.config.ts";
 import { getObject, storedKeys } from "./lib/bucket.ts";
 import { isThere } from "./lib/content.ts";
 import { QUERIES, type RawResult, toFiles, toRows, type Tables } from "./lib/files.ts";
+import { databaseId } from "./lib/worker-config.ts";
 
 const { values: options } = parseArgs({
   options: { remote: { type: "boolean", default: false }, force: { type: "boolean", default: false } },
@@ -26,7 +26,6 @@ if (!options.force && (await isThere(content))) {
   process.exit(1);
 }
 
-const databaseId = (config as { worker: { env: { DB: { id: string } } } }).worker.env.DB.id;
 function query(sql: string) {
   const args = ["exec", "cf", "d1", "raw", databaseId, "--sql", sql.replace(/\s+/g, " ")];
   if (!options.remote) args.push("--local");
