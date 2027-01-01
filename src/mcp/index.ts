@@ -9,6 +9,7 @@ import type { PostSaver } from "~/lib/save-post";
 import type { FetchElsewhere } from "./fetch-picture.ts";
 import { isOutdated, toPreview } from "./preview.ts";
 import { createServer } from "./server.ts";
+import { answerUpload, isUploadPath } from "./uploads.ts";
 
 /** The build puts the values in place of these, see `astro.config.mjs`. */
 const ACCESS: AccessSettings = {
@@ -24,6 +25,7 @@ export interface McpServices {
   site: (request: Request) => Promise<Response>;
   pictures: Pictures;
   fetchElsewhere: FetchElsewhere;
+  now: () => Date;
 }
 
 /** The Worker's cache ignores the hostname, so nothing from here may be stored in it. The site's pages ask for the opposite. */
@@ -55,6 +57,7 @@ export async function handleMcp(
   const preview = toPreview(url);
   const reads = ["GET", "HEAD"].includes(request.method);
   if (reads && isPicturePath(url.pathname)) return uncached(await services.pictures.serve(request));
+  if (isUploadPath(url.pathname)) return uncached(await answerUpload(request, services));
   if (preview && reads) {
     const response = await site(new Request(new URL(preview.path, url), request));
     if (!(await isOutdated(services.db, preview))) return uncached(response);

@@ -28,11 +28,16 @@ function identity({
   return token.sign(key);
 }
 
+/** A clock that stands still at a time a test has set. */
+let time: Date | undefined;
+const now = () => time ?? new Date();
+
 async function sampleServices(render: Render = async (markdown) => ({ html: `<p>${markdown}</p>`, rawHtml: [] })): Promise<McpServices> {
   const db = await sampleDatabase();
   return {
     db,
-    pictures: createPictures({ db, bucket: fakeBucket().bucket, images: fakeImages({ width: 1, height: 1 }).images }),
+    now,
+    pictures: createPictures({ db, bucket: fakeBucket().bucket, images: fakeImages({ width: 1, height: 1 }).images, now }),
     fetchElsewhere: async () => {
       throw new Error("No test reaches the network.");
     },
@@ -50,6 +55,9 @@ async function sampleServices(render: Render = async (markdown) => ({ html: `<p>
 }
 
 let services: McpServices;
+beforeEach(() => {
+  time = undefined;
+});
 beforeAll(async () => {
   services = await sampleServices();
 });
@@ -136,7 +144,7 @@ describe("tools", () => {
       "get_page", "get_post", "list_pages", "list_pictures", "list_posts", "list_previous_copies", "list_tags", "list_topics", "search_posts", "suggest_links", "view_picture",
     ]);
     expect(names(({ readOnlyHint, destructiveHint }) => !readOnlyHint && destructiveHint === false)).toEqual([
-      "add_tag", "bring_back", "create_draft", "edit_draft", "propose_delete", "propose_new_topic", "propose_page_change", "propose_post_change", "propose_refresh", "propose_return", "propose_tag_names",
+      "add_tag", "bring_back", "create_draft", "create_upload_link", "edit_draft", "propose_delete", "propose_new_topic", "propose_page_change", "propose_post_change", "propose_refresh", "propose_return", "propose_tag_names",
       "propose_topic_change", "propose_topic_order",
     ]);
     expect(names(({ readOnlyHint, destructiveHint }) => !readOnlyHint && destructiveHint !== false)).toEqual(["apply_proposal", "fetch_picture"]);
@@ -1114,5 +1122,138 @@ describe("pictures", () => {
 
   it("tells Claude to use only addresses that the owner gave", () => {
     expect(client.getInstructions()).toMatch(/fetch_picture.*an address that the owner gave/);
+  });
+});
+
+describe("uploading pictures", () => {
+  const START = new Date("2027-01-01T10:00:00Z");
+  const minutesLater = (minutes: number) => new Date(START.valueOf() + minutes * 60_000);
+
+  beforeEach(async () => {
+    time = START;
+    services = await sampleServices();
+  });
+
+  const signedIn = async () => ({ "Cf-Access-Jwt-Assertion": await identity() });
+  const createLink = async () => (await use("create_upload_link")).value as { address: string; expires: string };
+  const open = async (address: string, headers: Record<string, string> = {}) =>
+    send(new Request(address, { headers: { ...(await signedIn()), ...headers } }));
+
+  it("starts with an address that works for an hour", async () => {
+    const link = await createLink();
+    expect(link).toEqual({
+      address: expect.stringMatching(/^https:\/\/mcp\.mert\.gg\/upload\/[\da-f-]{36}\/$/),
+      expires: "2027-01-01T11:00:00.000Z",
+    });
+    expect((await createLink()).address).not.toBe(link.address);
+    time = minutesLater(59);
+    expect((await open(link.address)).status).toBe(200);
+    expect((await open(link.address.slice(0, -1))).status).toBe(200);
+    time = minutesLater(60);
+    const expired = await open(link.address);
+    expect([expired.status, expired.headers.get("Cache-Control")]).toEqual([410, "no-store"]);
+    expect(await expired.text()).toContain("Ask Claude for a new one");
+  });
+
+  it("shows a page that is not cached, sends no referrer and can't be framed", async () => {
+    const response = await open((await createLink()).address, { "Sec-Fetch-Site": "cross-site" });
+    expect(Object.fromEntries(response.headers)).toMatchObject({
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      "cloudflare-cdn-cache-control": "no-store",
+      "cross-origin-opener-policy": "same-origin",
+      "referrer-policy": "no-referrer",
+      "x-frame-options": "DENY",
+      "content-security-policy": expect.stringContaining("frame-ancestors 'none'"),
+    });
+    const page = await response.text();
+    const [, nonce] = /script-src 'nonce-([^']+)'/.exec(response.headers.get("Content-Security-Policy")!)!;
+    expect(page).toContain(`<script nonce="${nonce}">`);
+    expect(page).toContain("2027-01-01T11:00:00.000Z");
+    expect(page).not.toMatch(/\{\{/);
+  });
+
+  const FROM_PAGE = { Origin: "https://mcp.mert.gg", "Sec-Fetch-Site": "same-origin" };
+  const upload = async (
+    address: string,
+    { file = FILES.HEIC, name = "photo.heic", headers = FROM_PAGE }: { file?: Uint8Array<ArrayBuffer>; name?: string; headers?: Record<string, string> } = {},
+  ) =>
+    send(new Request(address, {
+      method: "POST",
+      headers: { ...(await signedIn()), "X-File-Name": encodeURIComponent(name), ...headers },
+      body: file,
+    }));
+  const listed = async (filter: Record<string, unknown> = {}) =>
+    ((await use("list_pictures", filter)).value as { fileName: string }[]).map(({ fileName }) => fileName);
+
+  it("stores several files with one link, which list_pictures can be narrowed to", async () => {
+    const [first, second] = [await createLink(), await createLink()];
+    const response = await upload(first.address, { name: "Tatil fotoğrafı <1>.heic" });
+    expect([response.status, response.headers.get("Cache-Control")]).toEqual([201, "no-store"]);
+    const picture = await response.json();
+    expect(picture).toEqual({ address: expect.stringMatching(/^\/pictures\//), width: 1, height: 1 });
+    await upload(first.address, { name: "two.png", file: FILES.PNG });
+    await upload(second.address, { name: "other.jpg", file: FILES.JPEG });
+
+    expect(await listed()).toEqual(["other.jpg", "two.png", "Tatil fotoğrafı <1>.heic"]);
+    expect(await listed({ uploadLink: first.address })).toEqual(["two.png", "Tatil fotoğrafı <1>.heic"]);
+    await use("create_draft", { en: { slug: "with-picture", title: "T", description: "D", markdown: `![A](${(picture as { address: string }).address})` } });
+    expect(await listed({ uploadLink: first.address, unused: true })).toEqual(["two.png"]);
+    time = minutesLater(90);
+    expect(await listed({ uploadLink: second.address })).toEqual(["other.jpg"]);
+    expect(await listed({ uploadLink: (await createLink()).address })).toEqual([]);
+    for (const uploadLink of ["https://mcp.mert.gg/upload/nope", "nope", ""]) {
+      expect(await use("list_pictures", { uploadLink }), uploadLink).toMatchObject({ isError: true, value: expect.stringContaining("no such upload link") });
+    }
+  });
+
+  it("says why a file was not stored, and goes on with the next", async () => {
+    const { address } = await createLink();
+    const response = await upload(address, { file: new TextEncoder().encode("<svg xmlns='http://www.w3.org/2000/svg'/>"), name: "drawing.svg" });
+    expect([response.status, response.headers.get("Content-Type")]).toEqual([422, "text/plain;charset=UTF-8"]);
+    expect(await response.text()).toContain("This is SVG");
+    expect((await upload(address)).status).toBe(201);
+    expect(await listed()).toEqual(["photo.heic"]);
+  });
+
+  it("takes files only from the page itself, by the owner, while the link works", async () => {
+    const { address } = await createLink();
+    const fromElsewhere = {
+      "another website": { Origin: "https://example.com", "Sec-Fetch-Site": "cross-site" },
+      "another part of the site": { Origin: "https://mert.gg", "Sec-Fetch-Site": "same-site" },
+      "another website, in an old browser": { Origin: "https://example.com" },
+      "no browser": {},
+    };
+    for (const [name, headers] of Object.entries(fromElsewhere)) expect((await upload(address, { headers })).status, name).toBe(403);
+    expect((await upload(address, { headers: { ...FROM_PAGE, "Cf-Access-Jwt-Assertion": "" } })).status).toBe(403);
+    expect((await send(new Request(address))).status).toBe(403);
+    time = minutesLater(60);
+    expect((await upload(address)).status).toBe(410);
+    expect(await listed()).toEqual([]);
+    time = START;
+    expect((await upload(address, { headers: { Origin: "https://mcp.mert.gg" } })).status).toBe(201);
+  });
+
+  it("never passes an unknown link on to the site", async () => {
+    vi.mocked(services.site).mockClear();
+    for (const path of ["/upload", "/upload/", "/upload/nope", "/upload/nope/more", "/upload/00000000-0000-0000-0000-000000000000?a=b"]) {
+      const page = await open(`https://mcp.mert.gg${path}`);
+      expect([page.status, page.headers.get("Location"), page.headers.get("Cache-Control")], path).toEqual([404, null, "no-store"]);
+      expect((await upload(`https://mcp.mert.gg${path}`)).status, path).toBe(404);
+    }
+    expect((await send(new Request((await createLink()).address, { method: "PUT", headers: { ...(await signedIn()), ...FROM_PAGE } }))).status).toBe(405);
+    expect(services.site).not.toHaveBeenCalled();
+    expect(await listed()).toEqual([]);
+  });
+
+  it("tells Claude to give the owner the address, and then to look at what was uploaded", () => {
+    expect(client.getInstructions()).toMatch(/create_upload_link.*done, call list_pictures.*uploadLink/);
+  });
+
+  it("shares its clock with proposals", async () => {
+    const { value } = await use("propose_post_change", { locale: "en", slug: "sample-draft", revision: 1, changes: { status: "published" } });
+    expect(value.expires).toBe("2027-01-01T11:00:00.000Z");
+    time = minutesLater(60);
+    expect((await use("apply_proposal", { proposal: value.proposal })).value).toContain("more than an hour old");
   });
 });

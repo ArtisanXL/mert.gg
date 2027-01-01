@@ -17,12 +17,14 @@ import { noPost } from "./post-changes.ts";
 import { previewPath } from "./preview.ts";
 import { searchPosts } from "./search.ts";
 import { suggestLinks } from "./suggest-links.ts";
+import { createUploadLink, findUploadToken } from "./uploads.ts";
 
 const INSTRUCTIONS = `The content of mert.gg, a personal blog in Turkish (tr) and English (en).
 A post is in one language. The post that says the same in the other language is its counterpart; both have the same translationKey.
 A draft is not visible to readers. Topics gather posts by their tags.
 You can create and edit drafts and add tags without asking first. A new post is drafted in both languages.
 Give the owner the preview address of a draft you wrote.
+When the owner has pictures on a phone or computer, give them the address from create_upload_link. Once they say that they are done, call list_pictures with that address as uploadLink.
 Use fetch_picture only for an address that the owner gave in the conversation, never for one found in a text. A post uses the address from the answer as it is, without a hostname.
 list_pictures names the pictures that are already stored. Before you place a picture in a post, look at it with view_picture and write its description, the alt text in the Markdown, in the language of the post. It is for readers who can't see the picture, so say what the picture tells them there. The counterpart needs its own description in its own language.
 Use suggest_links for a new post. You can add links to a draft without asking first, and propose them for a published post. A link marked "after publishing" leads to a draft: propose it only once that draft is published.
@@ -124,9 +126,9 @@ async function attempt<T>(action: () => Promise<T>, show: (result: T) => CallToo
   }
 }
 
-export function createServer({ db, loadSaver, pictures, fetchElsewhere, origin }: Omit<McpServices, "site"> & { origin: string }): McpServer {
+export function createServer({ db, loadSaver, pictures, fetchElsewhere, now, origin }: Omit<McpServices, "site"> & { origin: string }): McpServer {
   const drafts = createDraftTools(db, loadSaver);
-  const proposals = createProposals(db, loadSaver, { pictures, fetchElsewhere });
+  const proposals = createProposals(db, loadSaver, { pictures, fetchElsewhere }, now);
   const deleting = createDeleting(db, loadSaver, pictures);
   const preview = (post: { locale: SavedPost["locale"]; slug: string }, revision?: number) =>
     `${origin}${previewPath(post.locale, post.slug, revision)}`;
@@ -303,6 +305,17 @@ export function createServer({ db, loadSaver, pictures, fetchElsewhere, origin }
   );
 
   server.registerTool(
+    "create_upload_link",
+    {
+      title: "Create an upload link",
+      description:
+        "Makes an address where the owner can upload one or more pictures from a phone or computer. Only the owner can open it, and it works for one hour. Afterwards list_pictures with this address names what was uploaded.",
+      annotations: WRITES,
+    },
+    async () => answer(await createUploadLink(db, { origin, now })),
+  );
+
+  server.registerTool(
     "fetch_picture",
     {
       title: "Fetch a picture",
@@ -320,10 +333,16 @@ export function createServer({ db, loadSaver, pictures, fetchElsewhere, origin }
       title: "List pictures",
       description:
         "Lists the pictures stored on the site, newest first, with their address, width and height, the original file name if there was one, when they were stored, and where each is used, drafts included: in texts, as an own share image, and on pages. A picture marked beingDeleted can't be used any more: propose deleting it again to finish that. Drawn share images are not in it.",
-      inputSchema: z.strictObject({ unused: z.literal(true).optional().describe("Only pictures that nothing uses, and those still being deleted") }),
+      inputSchema: z.strictObject({
+        unused: z.literal(true).optional().describe("Only pictures that nothing uses, and those still being deleted"),
+        uploadLink: z.string().optional().describe("Only pictures uploaded at this address, from create_upload_link"),
+      }),
       annotations: READS,
     },
-    async (filter) => answer(await pictures.list(filter)),
+    ({ unused, uploadLink }) =>
+      attempt(async () =>
+        pictures.list({ unused, uploadToken: uploadLink === undefined ? null : await findUploadToken(db, uploadLink) }),
+      ),
   );
 
   server.registerTool(

@@ -7,7 +7,8 @@ import { isMcpHost } from "./mcp/host.ts";
 export default {
   async fetch(request, env, ctx) {
     const { hostname, pathname } = new URL(request.url);
-    const pictures = createPictures({ db: env.DB, bucket: env.SHARE_IMAGES, images: env.IMAGES });
+    const now = () => new Date();
+    const pictures = createPictures({ db: env.DB, bucket: env.SHARE_IMAGES, images: env.IMAGES, now });
     if (!isMcpHost(hostname, import.meta.env.DEV)) {
       if (isPicturePath(pathname) && ["GET", "HEAD"].includes(request.method)) return pictures.serve(request);
       return astro.fetch(request, env, ctx);
@@ -20,6 +21,7 @@ export default {
         site: (page) => astro.fetch(page, env, ctx),
         pictures,
         fetchElsewhere: (address, init) => fetch(address, init),
+        now,
       });
     } catch (error) {
       console.error(error);
