@@ -5,6 +5,7 @@ import PostRow from "~/components/PostRow.astro";
 import { FEATURED_ON_HOME, getPostUrl } from "~/lib/posts";
 import { SITE } from "~/consts";
 import { isLocale, localePath } from "~/i18n";
+import { languagesOfPage } from "~/lib/languages";
 import {
   buildBlogEntity,
   buildItemListEntity,
@@ -50,7 +51,7 @@ const jsonLd = [
   locale={locale}
   title={copy.title}
   description={copy.descriptionMeta}
-  altPath="/"
+  languages={languagesOfPage("/")}
   jsonLd={jsonLd}
 >
   <section class="hero">

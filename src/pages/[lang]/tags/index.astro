@@ -3,6 +3,7 @@ import BaseLayout from "~/layouts/BaseLayout.astro";
 import { countTags } from "~/lib/posts";
 import { SITE, BRAND } from "~/consts";
 import { isLocale, useTranslations, localePath } from "~/i18n";
+import { languagesOfPage } from "~/lib/languages";
 import {
   buildBreadcrumbEntity,
   buildCollectionPageEntity,
@@ -43,7 +44,7 @@ const jsonLd = [
   locale={locale}
   title={`${t.tagsIndex.title} · ${BRAND}`}
   description={t.tagsIndex.descriptionMeta}
-  altPath="/tags"
+  languages={languagesOfPage("/tags")}
   jsonLd={jsonLd}
 >
   <section class="shell">

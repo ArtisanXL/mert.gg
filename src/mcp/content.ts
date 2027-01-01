@@ -1,6 +1,8 @@
 /** What the MCP tools read from D1. Unlike `src/lib/store.ts`, this includes drafts and both languages. */
 import type { Locale } from "~/i18n";
 import type { Status } from "~/lib/save-post";
+import { SCHEDULE_JSON, toShownSchedule } from "~/lib/schedules";
+import { isInTopic, type Topic } from "~/lib/topics";
 
 interface PostRow {
   locale: Locale;
@@ -18,6 +20,7 @@ interface PostRow {
   revision: number;
   word_count: number;
   tags: string;
+  schedule: string | null;
 }
 
 interface TopicRow {
@@ -30,7 +33,8 @@ interface TopicRow {
 const POST_FIELDS = `p.locale, p.slug, p.title, p.description, p.status, p.translation_key, p.is_featured, p.noindex,
   p.canonical_url, p.image, p.published_at, p.revised_at, p.revision, p.word_count,
   (SELECT json_group_array(t.slug ORDER BY pt.position)
-     FROM post_tags pt JOIN tags t ON t.id = pt.tag_id WHERE pt.post_id = p.id) AS tags`;
+     FROM post_tags pt JOIN tags t ON t.id = pt.tag_id WHERE pt.post_id = p.id) AS tags,
+  ${SCHEDULE_JSON} AS schedule`;
 
 const toPost = (row: PostRow) => ({
   locale: row.locale,
@@ -48,6 +52,7 @@ const toPost = (row: PostRow) => ({
   revisedAt: row.revised_at,
   revision: row.revision,
   wordCount: row.word_count,
+  ...(row.schedule ? { schedule: toShownSchedule(row.schedule) } : {}),
 });
 
 export async function listPosts(db: D1Database, filter: { locale?: Locale; status?: Status; tag?: string }) {
@@ -112,6 +117,20 @@ export async function listTopics(db: D1Database) {
     matchAny: JSON.parse(row.match_any) as string[],
     texts: JSON.parse(row.texts) as Record<Locale, { title: string; description: string; intro: string }>,
   }));
+}
+
+/** Addresses of the published posts in each of the given topics. */
+export async function publishedIn<T extends Pick<Topic, "matchAll" | "matchAny">[]>(db: D1Database, ...topics: T) {
+  const { results } = await db
+    .prepare(
+      `SELECT p.locale || '/' || p.slug AS address,
+              (SELECT json_group_array(json_object('slug', t.slug)) FROM post_tags pt JOIN tags t ON t.id = pt.tag_id WHERE pt.post_id = p.id) AS tags
+         FROM posts p WHERE p.status = 'published' ORDER BY address`,
+    )
+    .all<{ address: string; tags: string }>();
+  return topics.map((topic) =>
+    results.filter(({ tags }) => isInTopic({ tags: JSON.parse(tags) }, topic)).map(({ address }) => address),
+  ) as { [K in keyof T]: string[] };
 }
 
 export async function listTags(db: D1Database) {

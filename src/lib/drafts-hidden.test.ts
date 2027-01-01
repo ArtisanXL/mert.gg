@@ -13,8 +13,8 @@ beforeAll(async () => {
   const db = await sampleDatabase();
   const saver = createPostSaver({
     db,
-    images: { put: async () => null as never },
-    render: async (markdown) => markdown,
+    images: { put: async () => null as never, delete: async () => {} },
+    render: async (markdown) => ({ html: markdown, rawHtml: [] }),
     draw: async () => new Uint8Array(),
     clearPages: async () => {},
   });

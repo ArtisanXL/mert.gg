@@ -36,6 +36,10 @@ _Avoid_: Category, keyword
 A titled collection of posts, chosen by their tags and never by hand.
 _Avoid_: Category, series
 
+**Picture**:
+An image that the owner put on the site for a post or page to use.
+_Avoid_: Media, asset, attachment
+
 **Share image**:
 The picture other sites show when a post is shared.
 _Avoid_: Cover, thumbnail
@@ -50,8 +54,16 @@ _Avoid_: Unpublished post, hidden post
 Said of a post that readers can see. Once published, a post keeps its address, even if it becomes a draft again.
 _Avoid_: Live, public
 
+**Scheduled**:
+Said of a draft that the owner has approved for publishing at a set time. Only the text that was approved is published: changing the draft takes the schedule away.
+_Avoid_: Queued, planned
+
+**Deleted**:
+Said of content that is in no list any more, for readers or for the owner, but can be brought back from its previous copy. Only a picture is gone for good.
+_Avoid_: Archived, trashed, removed
+
 **Proposal**:
-A change to something readers see, shown to the owner as a difference and waiting for approval.
+A change that needs the owner's approval, because readers see it or because it deletes something. It is shown as a difference first.
 _Avoid_: Draft, pending edit
 
 **Previous copy**:

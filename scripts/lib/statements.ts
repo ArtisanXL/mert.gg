@@ -1,10 +1,10 @@
 /** Turns content into SQL. Every statement can run again without changing what the content says. */
-import type { Content } from "./content.ts";
+import type { Content, DeletedSource } from "./content.ts";
 
 export interface Statement {
   sql: string;
-  /** One JSON document per statement: D1's API takes only strings as parameters. */
-  params: [string];
+  /** At most one JSON document per statement: D1's API takes only strings as parameters. */
+  params: [string] | [];
 }
 
 const statement = (sql: string, value: unknown): Statement => ({
@@ -14,7 +14,42 @@ const statement = (sql: string, value: unknown): Statement => ({
 
 const field = (name: string) => `json_extract(?1, '$.${name}')`;
 
-export function toStatements({ posts, tags, topics, pages }: Content): Statement[] {
+/**
+ * Posts and tags are listed under their id, and the local database gives out its own.
+ * A negative one is never given out, so what is brought back can't meet another post.
+ */
+const localSubject = ({ kind, subject }: DeletedSource) => (kind === "topic" ? subject : String(-Math.abs(Number(subject))));
+
+/** The list becomes the one in the files. A post that is in the local database is not listed as deleted. */
+const deletedStatements = (deleted: DeletedSource[]): Statement[] => [
+  { sql: "DELETE FROM deleted_content", params: [] },
+  ...deleted.flatMap((item) => {
+    const { kind, address, revision, wasPublished, deletedAt, body } = item;
+    const subject = localSubject(item);
+    return [
+      statement(
+        `INSERT INTO previous_copies (kind, subject, body, created_at)
+         SELECT ${["kind", "subject", "body", "deletedAt"].map(field).join(", ")}
+          WHERE NOT EXISTS (SELECT 1 FROM previous_copies WHERE kind = ${field("kind")}
+            AND subject = ${field("subject")} AND created_at = ${field("deletedAt")} AND body = ${field("body")})`,
+        { kind, subject, body, deletedAt },
+      ),
+      statement(
+        `INSERT INTO deleted_content (kind, subject, address, revision, copy, was_published)
+         SELECT ${["kind", "subject", "address", "revision"].map(field).join(", ")},
+                (SELECT max(id) FROM previous_copies WHERE kind = ${field("kind")}
+                    AND subject = ${field("subject")} AND created_at = ${field("deletedAt")} AND body = ${field("body")}),
+                ${field("wasPublished")}
+          WHERE NOT (${field("kind")} = 'post' AND EXISTS (SELECT 1 FROM posts
+            WHERE id = CAST(${field("subject")} AS INTEGER)
+               OR ${field("wasPublished")} AND locale || '/' || slug = ${field("address")}))`,
+        { kind, subject, address, revision, wasPublished, deletedAt, body },
+      ),
+    ];
+  }),
+];
+
+export function toStatements({ posts, tags, topics, pages, pictures, deleted }: Content): Statement[] {
   return [
     ...tags.map((tag) =>
       statement(
@@ -33,14 +68,14 @@ export function toStatements({ posts, tags, topics, pages }: Content): Statement
            "locale", "slug", "translationKey", "title", "description", "markdown", "html",
            "wordCount", "status", "featured", "noindex", "canonical", "image", "publishedAt", "revisedAt",
          ].map(field).join(", ")},
-           iif(${field("status")} = 'published', ${field("publishedAt")}, NULL))
+           coalesce(${field("firstPublishedAt")}, iif(${field("status")} = 'published', ${field("publishedAt")}, NULL)))
          ON CONFLICT (locale, slug) DO UPDATE SET
            translation_key = excluded.translation_key, title = excluded.title, description = excluded.description,
            content_md = excluded.content_md, content_html = excluded.content_html, word_count = excluded.word_count,
            status = excluded.status, is_featured = excluded.is_featured, noindex = excluded.noindex,
            canonical_url = excluded.canonical_url, image = excluded.image, published_at = excluded.published_at,
            revised_at = excluded.revised_at,
-           first_published_at = coalesce(posts.first_published_at, excluded.first_published_at),
+           first_published_at = coalesce(${field("firstPublishedAt")}, posts.first_published_at, excluded.first_published_at),
            revision = posts.revision + 1, updated_at = CURRENT_TIMESTAMP`,
         post,
       ),
@@ -83,19 +118,16 @@ export function toStatements({ posts, tags, topics, pages }: Content): Statement
         page,
       ),
     ),
-  ];
-}
-
-/** Statements that remove what is in D1 but no longer in the files. */
-export function pruneStatements({ posts, tags, topics, pages }: Content): Statement[] {
-  const names = (items: Array<{ locale: string; slug: string }>) =>
-    items.map(({ locale, slug }) => `${locale}/${slug}`);
-  const missing = "NOT IN (SELECT value FROM json_each(?1))";
-  return [
-    statement(`DELETE FROM posts WHERE locale || '/' || slug ${missing}`, names(posts)),
-    statement(`DELETE FROM pages WHERE locale || '/' || slug ${missing}`, names(pages)),
-    statement(`DELETE FROM topics WHERE slug ${missing}`, topics.map((t) => t.slug)),
-    statement(`DELETE FROM tags WHERE slug ${missing}`, tags.map((t) => t.slug)),
+    ...pictures.map((picture) =>
+      statement(
+        `INSERT INTO pictures (address, width, height, file_name, created_at)
+         VALUES (${["address", "width", "height", "fileName", "storedAt"].map(field).join(", ")})
+         ON CONFLICT (address) DO UPDATE SET width = excluded.width, height = excluded.height,
+           file_name = excluded.file_name, created_at = excluded.created_at`,
+        picture,
+      ),
+    ),
+    ...deletedStatements(deleted),
   ];
 }
 

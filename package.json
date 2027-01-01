@@ -17,8 +17,7 @@
     "content:import": "node scripts/import-content.ts",
     "content:export": "node scripts/export-content.ts",
     "og": "node --env-file-if-exists=.env scripts/og-images.ts",
-    "deploy": "node --env-file-if-exists=.env scripts/require-author.ts && cf deploy",
-    "go-live": "node --env-file-if-exists=.env scripts/go-live.ts"
+    "deploy": "node --env-file-if-exists=.env scripts/require-author.ts && cf deploy"
   },
   "dependencies": {
     "@astrojs/cloudflare": "^15.0.0",

@@ -1,6 +1,7 @@
 /** What the MCP tools do to drafts. Nothing here changes what readers see. */
 import { type Locale, LOCALES, otherLocale } from "~/i18n";
 import { type NewDraft, type PostSaver, SaveRefused, type SavedPost } from "~/lib/save-post";
+import { cancelSchedule } from "~/lib/schedules";
 import { getCounterpart } from "./content.ts";
 import { addressOf, findPost, linkTo, type PostAddress, toPostChange, type WantedChange } from "./post-changes.ts";
 
@@ -38,8 +39,14 @@ export function createDraftTools(db: D1Database, loadSaver: () => Promise<PostSa
       if (post.status === "published") {
         throw new SaveRefused("invalid", `${addressOf(address)} is published. Use propose_post_change.`);
       }
-      const { change, counterpart } = await toPostChange(db, { ...address, markdown: post.markdown }, wanted, { approved: false });
+      const { change, counterpart } = await toPostChange(db, { ...post, ...address }, wanted, { approved: false });
       return (await loadSaver()).change({ id: post.id, revision }, change, { revised: !typo, counterpart });
+    },
+
+    /** Takes the schedule of a draft away, and with it the note on why it was not published. */
+    async cancelSchedule(address: PostAddress) {
+      const { id } = await findPost(db, address);
+      return cancelSchedule(db, { id, address: addressOf(address) });
     },
 
     /** What to tell about the other language after a post was saved. */

@@ -3,6 +3,7 @@ import BaseLayout from "~/layouts/BaseLayout.astro";
 import PostRow from "~/components/PostRow.astro";
 import { SITE, BRAND } from "~/consts";
 import { isLocale, useTranslations, localePath } from "~/i18n";
+import { languagesOfPage } from "~/lib/languages";
 import { getPostUrl } from "~/lib/posts";
 import { isInTopic } from "~/lib/topics";
 import {
@@ -61,7 +62,7 @@ const jsonLd = [
   locale={locale}
   title={`${topic.title} · ${BRAND}`}
   description={topic.description}
-  altPath={`/topics/${topic.slug}`}
+  languages={languagesOfPage(`/topics/${topic.slug}`)}
   jsonLd={jsonLd}
 >
   <section class="blog-head">

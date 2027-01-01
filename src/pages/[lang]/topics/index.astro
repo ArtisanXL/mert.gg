@@ -2,6 +2,7 @@
 import BaseLayout from "~/layouts/BaseLayout.astro";
 import { BRAND } from "~/consts";
 import { isLocale, useTranslations, localePath } from "~/i18n";
+import { languagesOfPage } from "~/lib/languages";
 import { isInTopic } from "~/lib/topics";
 
 const { lang: locale } = Astro.params;
@@ -18,7 +19,7 @@ const topics = allTopics
   locale={locale}
   title={`${t.topicsIndex.title} · ${BRAND}`}
   description={t.topicsIndex.descriptionMeta}
-  altPath="/topics"
+  languages={languagesOfPage("/topics")}
 >
   <section class="shell">
     <div class="tag-cloud">

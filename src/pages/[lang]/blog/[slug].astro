@@ -1,7 +1,7 @@
 ---
 import PostLayout from "~/layouts/PostLayout.astro";
 import { isLocale, otherLocale } from "~/i18n";
-import { counterpartSlug } from "~/lib/posts";
+import { languagesOfPost } from "~/lib/languages";
 import { postsAt } from "~/mcp/preview";
 
 const { lang: locale, slug } = Astro.params;
@@ -24,7 +24,7 @@ const html = await store.postHtml(post.id);
   locale={locale}
   prev={posts[index + 1]}
   next={posts[index - 1]}
-  altSlug={counterpartSlug(post, otherPosts)}
+  languages={languagesOfPost(post, otherPosts)}
 >
   <Fragment set:html={html} />
 </PostLayout>

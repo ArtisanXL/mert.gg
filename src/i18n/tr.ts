@@ -20,6 +20,8 @@ export const tr = {
     themeToggle: "Tema değiştir",
     languageSwitch: "English",
     languageSwitchLabel: "Dili değiştir",
+    missingPost: { text: "Bu yazı İngilizce olarak mevcut değil.", link: "İngilizce yazılara git" },
+    missingTag: { text: "Bu etikette İngilizce yazı yok.", link: "İngilizce etiketlere git" },
   },
   footer: {
     pages: "Sayfalar",

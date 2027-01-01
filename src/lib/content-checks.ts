@@ -5,6 +5,7 @@ const FIELDS: Record<string, "string" | "date" | "boolean" | "strings"> = {
   description: "string",
   pubDate: "date",
   updatedDate: "date",
+  firstPubDate: "date",
   tags: "strings",
   featured: "boolean",
   draft: "boolean",

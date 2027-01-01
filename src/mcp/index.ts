@@ -3,9 +3,13 @@ import { createMcpHandler } from "@modelcontextprotocol/server";
 import type { JWTVerifyGetKey } from "jose";
 import { type AccessSettings, isSignedIn } from "./access.ts";
 import { SITE } from "~/consts";
+import { isPicturePath } from "~/lib/picture-use";
+import type { Pictures } from "~/lib/pictures";
 import type { PostSaver } from "~/lib/save-post";
-import { previewedPath } from "./preview.ts";
+import type { FetchElsewhere } from "./fetch-picture.ts";
+import { isOutdated, toPreview } from "./preview.ts";
 import { createServer } from "./server.ts";
+import { answerUpload, isUploadPath } from "./uploads.ts";
 
 /** The build puts the values in place of these, see `astro.config.mjs`. */
 const ACCESS: AccessSettings = {
@@ -19,6 +23,9 @@ export interface McpServices {
   loadSaver: () => Promise<PostSaver>;
   /** The site. It shows drafts to a request on this hostname, so it only gets one after the sign-in check. */
   site: (request: Request) => Promise<Response>;
+  pictures: Pictures;
+  fetchElsewhere: FetchElsewhere;
+  now: () => Date;
 }
 
 /** The Worker's cache ignores the hostname, so nothing from here may be stored in it. The site's pages ask for the opposite. */
@@ -42,19 +49,25 @@ const refuse = (status: number, text: string) => uncached(new Response(text, { s
  */
 export async function handleMcp(
   request: Request,
-  { db, loadSaver, site }: McpServices,
+  { site, ...services }: McpServices,
   { access = ACCESS, keys, dev = import.meta.env.DEV }: { access?: AccessSettings; keys?: JWTVerifyGetKey; dev?: boolean } = {},
 ): Promise<Response> {
   if (!dev && !(await isSignedIn(request, access, keys))) return refuse(403, "Forbidden");
   const url = new URL(request.url);
-  const previewed = previewedPath(url.pathname);
-  if (previewed && ["GET", "HEAD"].includes(request.method)) {
-    return uncached(await site(new Request(new URL(previewed, url), request)));
+  const preview = toPreview(url);
+  const reads = ["GET", "HEAD"].includes(request.method);
+  if (reads && isPicturePath(url.pathname)) return uncached(await services.pictures.serve(request));
+  if (isUploadPath(url.pathname)) return uncached(await answerUpload(request, services));
+  if (preview && reads) {
+    const response = await site(new Request(new URL(preview.path, url), request));
+    if (!(await isOutdated(services.db, preview))) return uncached(response);
+    await response.body?.cancel();
+    return refuse(410, "The draft has changed since this preview was made. Ask Claude for a new one.");
   }
   if (url.pathname !== "/") {
     if (dev || request.method !== "GET") return refuse(404, "Not found");
     return uncached(Response.redirect(SITE.url + url.pathname + url.search, 302));
   }
   if (["Origin", "Sec-Fetch-Site"].some((name) => request.headers.has(name))) return refuse(403, "Forbidden");
-  return uncached(await createMcpHandler(() => createServer({ db, loadSaver, origin: url.origin })).fetch(request));
+  return uncached(await createMcpHandler(() => createServer({ ...services, origin: url.origin })).fetch(request));
 }

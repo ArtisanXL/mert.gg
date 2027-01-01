@@ -1,4 +1,4 @@
-/** The sample content in memory, behind the part of D1's interface that the Worker uses. For tests. */
+/** Content in memory, behind the part of D1's interface that the Worker uses. For tests. */
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
@@ -14,12 +14,15 @@ interface Prepared {
 
 const root = join(import.meta.dirname, "../..");
 
-export async function sampleDatabase(): Promise<D1Database> {
+export const sampleDatabase = () => databaseFrom(join(root, "sample-content"));
+
+/** Loads each folder after the one before it, as `pnpm content:import` would. */
+export async function databaseFrom(...folders: string[]): Promise<D1Database> {
   const sqlite = new DatabaseSync(":memory:");
   const migrations = join(root, "migrations");
   for (const file of readdirSync(migrations).sort()) sqlite.exec(readFileSync(join(migrations, file), "utf8"));
-  for (const { sql, params } of toStatements(await readContent(join(root, "sample-content")))) {
-    sqlite.prepare(sql).run(...params);
+  for (const folder of folders) {
+    for (const { sql, params } of toStatements(await readContent(folder))) sqlite.prepare(sql).run(...params);
   }
   const statement = (sql: string, values: SQLInputValue[] = []): Prepared => ({
     bind: (...bound: SQLInputValue[]) => statement(sql, bound),

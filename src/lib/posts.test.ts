@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { counterpartSlug, countTags, readingMinutes, type Post } from "./posts";
+import { countTags, readingMinutes, type Post } from "./posts";
 import { findRelated } from "./related";
 import { renderSitemap, sitemapEntries } from "./sitemap";
 import { isInTopic } from "./topics";
@@ -40,20 +40,14 @@ it("never shows a reading time of zero", () => {
   expect(readingMinutes({ wordCount: 520 })).toBe(3);
 });
 
-it("links translations by key", () => {
-  const tr = post({ slug: "soguk", translationKey: "cold" });
-  const en = post({ slug: "cold", locale: "en", translationKey: "cold" });
-  expect(counterpartSlug(tr, [post({ slug: "x", locale: "en" }), en])).toBe("cold");
-  expect(counterpartSlug(post({ slug: "alone" }), [en])).toBeUndefined();
-});
-
 it("relates posts of the same language by shared tags", () => {
   const current = post({ slug: "me" }, "php", "edge");
   const close = post({ slug: "close" }, "php", "edge");
   const far = post({ slug: "far" }, "php", "db", "ops");
   const english = post({ slug: "english", locale: "en" }, "php", "edge");
   const none = post({ slug: "none" }, "db");
-  const related = findRelated(current, [current, far, none, english, close]);
+  const featured = post({ slug: "featured", featured: true }, "db");
+  const related = findRelated(current, [current, far, none, featured, english, close]);
   expect(related.map((r) => r.post.slug)).toEqual(["close", "far"]);
 });
 
@@ -68,7 +62,7 @@ describe("sitemap", () => {
   it("pairs translations, encodes addresses and skips hidden posts", () => {
     expect(xml).toContain("<loc>https://mert.gg/tr/tags/yaz%C4%B1l%C4%B1m/</loc>");
     expect(xml).toContain("<loc>https://mert.gg/tr/blog/soguk/</loc><lastmod>2026-02-01T00:00:00.000Z</lastmod>");
-    expect(xml).toContain('hreflang="en-US" href="https://mert.gg/en/blog/cold/"');
+    expect(xml).toContain('hreflang="en" href="https://mert.gg/en/blog/cold/"');
     expect(xml).not.toContain("hidden");
   });
 });

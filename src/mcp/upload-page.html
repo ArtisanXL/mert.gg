@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Upload pictures · mert.gg</title>
+<style nonce="{{nonce}}">
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#fafaf9, #0a0a0a);
+  --fg: light-dark(#0a0a0a, #f5f5f5);
+  --muted: light-dark(#6b6b6b, #8a8a8a);
+  --border: light-dark(#e7e7e5, #2a2a2a);
+  --stored: light-dark(#15703a, #6fcf97);
+  --refused: light-dark(#b3261e, #ff8a80);
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0 auto;
+  max-width: 36rem;
+  padding: 2rem 1rem;
+  background: var(--bg);
+  color: var(--fg);
+  font: 1rem/1.5 ui-sans-serif, system-ui, sans-serif;
+}
+h1 { margin: 0 0 .5rem; font-size: 1.5rem; line-height: 1.2; }
+p { margin: 0 0 1rem; }
+label { display: block; margin: 1.5rem 0 .5rem; font-weight: 600; }
+input {
+  display: block;
+  width: 100%;
+  padding: 1rem;
+  border: 1px dashed var(--muted);
+  border-radius: .5rem;
+  font: inherit;
+  color: var(--muted);
+}
+input::file-selector-button {
+  min-height: 2.75rem;
+  margin-right: 1rem;
+  padding: 0 1rem;
+  border: 0;
+  border-radius: .375rem;
+  background: var(--fg);
+  color: var(--bg);
+  font: inherit;
+  font-weight: 600;
+}
+.hint { margin-top: .5rem; color: var(--muted); font-size: .875rem; }
+#summary { min-height: 1.5rem; margin-top: 1.5rem; }
+ul { margin: 0; padding: 0; list-style: none; }
+li { padding: .75rem 0; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+li span { display: block; color: var(--muted); font-size: .875rem; }
+li.stored span { color: var(--stored); }
+li.refused span, li.unclear span { color: var(--refused); }
+</style>
+</head>
+<body>
+<main>
+<h1>Upload pictures</h1>
+<p>They are stored without the place and camera details. When you are done, tell Claude.</p>
+<label for="files">Pictures</label>
+<input id="files" type="file" multiple aria-describedby="hint" accept="image/jpeg,image/png,image/gif,image/webp,image/heic,image/heif,image/tiff,.heic,.heif">
+<p class="hint" id="hint">JPEG, PNG, GIF, WebP, HEIC or TIFF, up to 20 MB each. This page works until <time datetime="{{expires}}">{{expires}}</time>.</p>
+<p id="summary" role="status"></p>
+<ul id="list"></ul>
+<noscript>This page needs JavaScript.</noscript>
+</main>
+<script nonce="{{nonce}}">
+const input = document.getElementById("files");
+const list = document.getElementById("list");
+const summary = document.getElementById("summary");
+const until = document.querySelector("time");
+const counts = { chosen: 0, stored: 0, refused: 0, unclear: 0 };
+let last = Promise.resolve();
+
+until.textContent = new Date(until.dateTime).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+function addRow(name) {
+  const row = document.createElement("li");
+  const status = document.createElement("span");
+  row.append(name, status);
+  list.append(row);
+  return (text, state = "") => {
+    status.textContent = text;
+    row.className = state;
+  };
+}
+
+function summarize() {
+  const { chosen, stored, refused, unclear } = counts;
+  const left = chosen - stored - refused - unclear;
+  const result = `${stored} stored` + (refused > 0 ? `, ${refused} not stored` : "") + (unclear > 0 ? `, ${unclear} without an answer` : "");
+  summary.textContent = left > 0 ? `${result}, ${left} to go. Keep this page open.` : `${result}.`;
+}
+
+async function send(file) {
+  if (file.size > {{maxBytes}}) return { state: "refused", text: "Not stored: The picture is larger than 20 MB." };
+  let response, text;
+  try {
+    response = await fetch(location.href, { method: "POST", headers: { "X-File-Name": encodeURIComponent(file.name) }, body: file });
+    text = await response.text();
+  } catch {
+    return { state: "unclear", text: "No answer came, so it may or may not be stored. Ask Claude to look before you send it again. If this goes on, reload this page to sign in again." };
+  }
+  if (response.status === 201) return { state: "stored", text: "Stored" };
+  const isReason = response.status < 500 && response.headers.get("Content-Type")?.startsWith("text/plain");
+  return { state: "refused", text: `Not stored: ${isReason ? text : "Something went wrong on the server. Try again."}` };
+}
+
+async function upload(file, show) {
+  show("Uploading…");
+  const { state, text } = await send(file);
+  counts[state] += 1;
+  show(text, state);
+  summarize();
+}
+
+input.addEventListener("change", () => {
+  for (const file of [...input.files]) {
+    const show = addRow(file.name);
+    show("Waiting");
+    counts.chosen += 1;
+    last = last.then(() => upload(file, show));
+  }
+  input.value = "";
+  summarize();
+});
+</script>
+</body>
+</html>

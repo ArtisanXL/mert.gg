@@ -2,6 +2,7 @@
 import BaseLayout from "~/layouts/BaseLayout.astro";
 import { SITE, BRAND } from "~/consts";
 import { isLocale } from "~/i18n";
+import { languagesOfPage } from "~/lib/languages";
 
 const { lang: locale } = Astro.params;
 if (!isLocale(locale)) return new Response(null, { status: 404 });
@@ -16,7 +17,7 @@ const copy = await Astro.locals.store.page(locale, "colophon", {
   locale={locale}
   title={`${copy.title} · ${BRAND}`}
   description={copy.descriptionMeta}
-  altPath="/colophon"
+  languages={languagesOfPage("/colophon")}
 >
   <section class="blog-head">
     <div class="shell">

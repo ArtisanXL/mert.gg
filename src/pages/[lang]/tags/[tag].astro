@@ -4,6 +4,7 @@ import PostRow from "~/components/PostRow.astro";
 import { getPostUrl } from "~/lib/posts";
 import { SITE, BRAND } from "~/consts";
 import { isLocale, useTranslations, localePath } from "~/i18n";
+import { languagesOfTag } from "~/lib/languages";
 import {
   buildBreadcrumbEntity,
   buildCollectionPageEntity,
@@ -11,14 +12,17 @@ import {
 } from "~/lib/schema";
 
 const { lang: locale, tag } = Astro.params;
-if (!isLocale(locale)) return new Response(null, { status: 404 });
+if (!isLocale(locale) || !tag) return new Response(null, { status: 404 });
 
 const t = useTranslations(locale);
-const allPosts = await Astro.locals.store.posts(locale);
-const posts = allPosts.filter((p) => p.tags.some((tg) => tg.slug === tag));
+const { store } = Astro.locals;
+const [tr, en] = await Promise.all([store.posts("tr"), store.posts("en")]);
+const allPosts = { tr, en };
+const posts = allPosts[locale].filter((p) => p.tags.some((tg) => tg.slug === tag));
 const label = posts[0]?.tags.find((tg) => tg.slug === tag)?.label;
 if (!label) return new Response(null, { status: 404 });
 
+const languages = languagesOfTag(tag, allPosts);
 const homeHref = localePath(locale, "/");
 const tagsHref = localePath(locale, "/tags");
 
@@ -54,7 +58,7 @@ const jsonLd = [
   locale={locale}
   title={`${label} · ${BRAND}`}
   description={description}
-  altPath={`/tags/${tag}`}
+  languages={languages}
   jsonLd={jsonLd}
 >
   <section class="blog-head">

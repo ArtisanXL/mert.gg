@@ -31,7 +31,7 @@ You can write in Turkish or English. *Türkçe yazabilirsin.*
 
 - Menus and labels come from `src/i18n/`. If you change one language, check whether the other needs it too. Posts and page text come from the database, and `sample-content/` stands in for them on your computer.
 - If a page needs a new field, add it to `sample-content/pages/` in both languages: the types come from there.
-- Commands without `--remote` only touch your local database. You never need access to the live one.
+- Commands without `--remote` only touch your local database, except `pnpm run deploy`. You never need access to the live one.
 - Add a test when you change something in `src/lib/` or `scripts/lib/`.
 - Never edit a migration that is already on `main`, add a new one.
 - Code, comments and commit messages are in English. Start a commit message with a verb: "Fix the tag link on phones".
