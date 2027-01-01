@@ -49,6 +49,7 @@ export function fakeImages(source: { width: number; height: number }) {
     infoError: undefined as number | undefined,
     outputError: undefined as number | undefined,
     conversions: 0,
+    qualities: [] as ImageOutputOptions["quality"][],
   };
   const failure = (code: number) => Object.assign(new Error(`IMAGES_ERROR ${code}`), { code });
   const images = {
@@ -63,8 +64,9 @@ export function fakeImages(source: { width: number; height: number }) {
           wanted = { ...wanted, ...transform };
           return transformer;
         },
-        output: async ({ format, anim }: ImageOutputOptions) => {
+        output: async ({ format, anim, quality }: ImageOutputOptions) => {
           state.conversions += 1;
+          state.qualities.push(quality);
           if (state.outputError) throw failure(state.outputError);
           const scale = Math.min(
             wanted.fit === "scale-down" ? 1 : Infinity,
