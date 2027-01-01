@@ -50,7 +50,7 @@ const hasPost = (ids: string) =>
   `EXISTS (SELECT 1 FROM json_each(schedules.posts) scheduled WHERE json_extract(scheduled.value, '$.id') IN (SELECT value FROM json_each(${ids})))`;
 
 /** A schedule that was removed, and the addresses of its posts as JSON. */
-export interface Removed {
+export interface RemovedSchedule {
   publishAt: string;
   state: string;
   posts: string;
@@ -71,7 +71,7 @@ export const removeSchedulesStatement = (db: D1Database, ids: number[]) =>
     .bind(JSON.stringify(ids));
 
 /** Says which posts are not going to be published any more. Nothing for a schedule that had already failed. */
-export function unscheduled(removed: Removed[]): { unscheduled?: string } {
+export function unscheduled(removed: RemovedSchedule[]): { unscheduled?: string } {
   const gone = removed.filter(({ state }) => state === "waiting").map(
     ({ publishAt, posts }) => `${(JSON.parse(posts) as string[]).join(" and ")} will not be published on ${timeInWords(publishAt)} any more.`,
   );
@@ -89,7 +89,7 @@ export async function addSchedule(
 ) {
   const wanted = JSON.stringify(posts);
   const [removed] = await db
-    .batch<Removed>([
+    .batch<RemovedSchedule>([
       removeSchedulesStatement(db, posts.map(({ id }) => id)),
       db
         .prepare(
@@ -113,7 +113,7 @@ export async function addSchedule(
 
 /** Takes the schedule of a draft away, or the note that says why it was not published. */
 export async function cancelSchedule(db: D1Database, { id, address }: { id: number; address: string }) {
-  const [removed] = (await removeSchedulesStatement(db, [id]).all<Removed>()).results;
+  const [removed] = (await removeSchedulesStatement(db, [id]).all<RemovedSchedule>()).results;
   if (!removed) throw new SaveRefused("missing", `${address} has no schedule. See list_posts.`);
   return { cancelled: { time: timeInWords(removed.publishAt), posts: JSON.parse(removed.posts) as string[] } };
 }

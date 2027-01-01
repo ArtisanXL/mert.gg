@@ -39,7 +39,7 @@ export function createDraftTools(db: D1Database, loadSaver: () => Promise<PostSa
       if (post.status === "published") {
         throw new SaveRefused("invalid", `${addressOf(address)} is published. Use propose_post_change.`);
       }
-      const { change, counterpart } = await toPostChange(db, { ...address, markdown: post.markdown }, wanted, { approved: false });
+      const { change, counterpart } = await toPostChange(db, { ...post, ...address }, wanted, { approved: false });
       return (await loadSaver()).change({ id: post.id, revision }, change, { revised: !typo, counterpart });
     },
 

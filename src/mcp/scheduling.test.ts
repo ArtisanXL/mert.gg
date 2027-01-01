@@ -169,6 +169,27 @@ describe("a schedule", () => {
     expect(linked.unscheduled).toContain("en/sample-draft");
   });
 
+  it("goes when a draft is linked to one that kept the key of a counterpart it lost", async () => {
+    const text = { title: "Text", description: "Short", markdown: "Words" };
+    await drafts.create({ tr: { ...text, slug: "bir" }, en: { ...text, slug: "one" } });
+    await drafts.edit({ locale: "tr", slug: "bir", revision: 1 }, { counterpart: null }, { typo: false });
+    const one = { locale: "en", slug: "one" } as const;
+    await proposals.apply((await proposals.schedule({ ...one, revision: 1 }, NINE_ON_FRIDAY)).proposal);
+    const { proposal: older } = await proposals.schedule({ ...one, revision: 1 }, NINE_ON_FRIDAY);
+    const [second] = await drafts.create({ tr: { ...text, slug: "iki" }, counterpart: "one" });
+    expect(second!.unscheduled).toContain("en/one");
+    await expect(proposals.apply(older)).rejects.toMatchObject({ reason: "changed" });
+  });
+
+  it("stays when the counterpart is edited and named as the counterpart it already has", async () => {
+    const text = { title: "Text", description: "Short", markdown: "Words" };
+    await drafts.create({ tr: { ...text, slug: "bir" }, en: { ...text, slug: "one" } });
+    await proposals.apply((await proposals.schedule({ locale: "en", slug: "one", revision: 1 }, NINE_ON_FRIDAY)).proposal);
+    const edited = await drafts.edit({ locale: "tr", slug: "bir", revision: 1 }, { title: "Yeni", counterpart: "one" }, { typo: false });
+    expect(edited.unscheduled).toBeUndefined();
+    expect(await find("one")).toHaveProperty("schedule");
+  });
+
   it("goes when the draft is deleted, and does not come back with it", async () => {
     await schedule();
     const { proposal } = await proposals.deletion({ post: draft });
@@ -338,6 +359,18 @@ describe("a draft that could not be published", () => {
     expect(await find("sample-draft")).toMatchObject({ status: "published", revision: 2, publishedAt: "2026-06-05T06:00:00.000Z" });
     expect(draw).toHaveBeenCalledOnce();
     expect(clearPages).toHaveBeenCalledOnce();
+  });
+
+  it("gets the share image of its newest title when it is edited while an older one is drawn", async () => {
+    await schedule();
+    draw.mockImplementationOnce(async () => {
+      await saver.change({ id: (await db.prepare("SELECT id FROM posts WHERE slug = 'sample-draft'").first<number>("id"))!, revision: 2 }, { title: "Newest" }, { revised: false });
+      return new Uint8Array([1]);
+    });
+    await runAt("2026-06-05T06:00:00.000Z");
+    await runAt("2026-06-05T06:05:00.000Z");
+    expect(draw).toHaveBeenCalledTimes(3);
+    expect(draw).toHaveBeenLastCalledWith(expect.objectContaining({ title: "Newest" }));
   });
 
   it("gets its share image and shows on cached pages later, also when the hour has passed", async () => {

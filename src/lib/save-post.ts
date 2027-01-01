@@ -16,7 +16,7 @@ import type { Render } from "./markdown.ts";
 import {
   missingPictures, missingPicturesStatement, newIn, pictureProblem, picturesAreThereStatement, picturesInPost,
 } from "./picture-use.ts";
-import { type Removed, removeSchedulesStatement, unscheduled } from "./schedules.ts";
+import { type RemovedSchedule, removeSchedulesStatement, unscheduled } from "./schedules.ts";
 import type { OgRenderInput } from "./share-image-drawing.ts";
 import { shareImageKey, TAGS_ON_IMAGE } from "./share-image.ts";
 
@@ -388,7 +388,7 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
     return prepared.map(({ locale, slug }, i) => ({
       id: (results[i]!.results[0] as { id: number }).id, revision: 1, locale, slug, status: "draft",
       publishedAt: null, revisedAt: null, shareImage: "not needed", pageCache: "not needed",
-      ...(i === 0 ? unscheduled(removed!.results as Removed[]) : {}),
+      ...(i === 0 ? unscheduled(removed!.results as RemovedSchedule[]) : {}),
     }));
   }
 
@@ -400,7 +400,7 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
   async function planChange(
     { id, revision }: PostRef,
     change: PostChange,
-    { revised, isReturn = false, at = now() }: { revised: boolean; isReturn?: boolean; at?: Date },
+    { revised, isReturn = false, at = now() }: Omit<ChangeOptions, "counterpart">,
   ) {
     const row = await db
       .prepare(`SELECT p.revision, p.content_html AS html, ${POST_JSON} AS body FROM posts p WHERE p.id = ?1`)
@@ -543,7 +543,7 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
         id: ref.id, revision: ref.revision + 1, locale, slug: post.slug, status, publishedAt, revisedAt, shareImage,
         pageCache: visible ? await clear() : "not needed",
         ...(how.isReturn ? gone(missing!.results as { address: string }[]) : {}),
-        ...unscheduled(removed!.results as Removed[]),
+        ...unscheduled(removed!.results as RemovedSchedule[]),
       };
     },
 
@@ -563,11 +563,19 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
       });
     },
 
-    /** Draws the share image of a post as it is now. A post that readers can't see or with an own image needs none. */
+    /**
+     * Draws the share image of a post as it is now. A post that readers can't see or with an own image needs none.
+     * It has failed when the post was saved in the meantime, because the picture may then say something old.
+     */
     async drawShareImage(id: number): Promise<Outcome> {
       try {
-        const post = (await readPost(id))?.post;
-        return post && showsDrawnImage(post) ? await drawShareImage(post.locale, post) : "not needed";
+        const found = await readPost(id);
+        if (!found || !showsDrawnImage(found.post)) return "not needed";
+        const { revision, post } = found;
+        const outcome = await drawShareImage(post.locale, post);
+        const since = await readPost(id);
+        if (!since) return await removeShareImage(post.locale, post.slug);
+        return since.revision === revision ? outcome : "failed";
       } catch (error) {
         console.error(error);
         return "failed";
@@ -610,7 +618,7 @@ export function createPostSaver({ db, images, render, draw, clearPages, now = ()
         copy,
         shareImage: await removeShareImage(locale, slug),
         pageCache: wasPublished ? await clear() : ("not needed" as const),
-        ...unscheduled(results[0]!.results as Removed[]),
+        ...unscheduled(results[0]!.results as RemovedSchedule[]),
       };
     },
 

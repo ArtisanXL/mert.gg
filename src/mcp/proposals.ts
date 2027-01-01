@@ -269,13 +269,14 @@ export function createProposals(
     };
   }
 
-  /** The draft that is to be published at a time, as it would then be. */
-  async function planPublishing({ revision, ...address }: PostAddress & { revision: number }, at: Date) {
+  /** The draft that is to be published at a time, as it would then be. `together` says that its counterpart is too. */
+  async function planPublishing({ revision, ...address }: PostAddress & { revision: number }, at: Date, together: boolean) {
     const { id, status, translationKey } = await findPost(db, address);
     if (status === "published") throw new SaveRefused("invalid", `${addressOf(address)} is already published.`);
     const post = { id, revision };
     const plan = await (await loadSaver()).planChange(post, { status: "published" }, { revised: false, at });
-    return { post, plan, linked: await linkedTo(translationKey, id) };
+    const linked = await linkedTo(translationKey, id);
+    return { post, plan, linked: linked && together ? { ...linked, status: "published" as const } : linked };
   }
 
   async function proposeTag(before: TagState, names: { tr?: string; en?: string }) {
@@ -407,7 +408,7 @@ export function createProposals(
       if (post.status === "draft" && status !== "published") {
         throw new SaveRefused("invalid", `${addressOf(address)} is a draft. Use edit_draft, or publish it with "status".`);
       }
-      const { change, counterpart } = await toPostChange(db, { ...address, markdown: post.markdown }, wanted, { approved: true });
+      const { change, counterpart } = await toPostChange(db, { ...post, ...address }, wanted, { approved: true });
       return proposePost({ kind: "post", post: { id: post.id, revision }, change: { ...change, status }, revised: !typo, counterpart });
     },
 
@@ -443,15 +444,15 @@ export function createProposals(
     ) {
       const time = readLocalTime(localTime);
       checkTime(time, now());
-      const planned = [await planPublishing(draft, time)];
-      if (counterpartRevision !== undefined) {
+      const together = counterpartRevision !== undefined;
+      const publishing = [await planPublishing(draft, time, together)];
+      if (together) {
         const counterpart = await getCounterpart(db, draft.locale, draft.slug);
         if (!counterpart) throw new SaveRefused("invalid", `${addressOf(draft)} has no counterpart. Leave out "counterpartRevision".`);
-        planned.push(await planPublishing({ ...counterpart, revision: counterpartRevision }, time));
-        for (const { linked } of planned) if (linked) linked.status = "published";
+        publishing.push(await planPublishing({ ...counterpart, revision: counterpartRevision }, time, together));
       }
       const posts = [];
-      for (const { post, plan, linked } of planned) {
+      for (const { post, plan, linked } of publishing) {
         posts.push({
           address: { locale: plan.after.locale, slug: plan.after.slug },
           revision: post.revision,
@@ -460,10 +461,10 @@ export function createProposals(
         });
       }
       return {
-        ...(await store({ kind: "schedule", posts: planned.map(({ post }) => post), publishAt: time.toISOString() })),
+        ...(await store({ kind: "schedule", posts: publishing.map(({ post }) => post), publishAt: time.toISOString() })),
         publishes: timeInWords(time),
         posts,
-        checks: await check(planned),
+        checks: await check(publishing),
         note: SCHEDULE_NOTE,
       };
     },
